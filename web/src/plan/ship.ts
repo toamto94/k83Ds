@@ -6,6 +6,7 @@ import { controlPlanePart } from '../data/store'
 import type { KNode, Pod } from '../data/types'
 import { hash, rng } from './random'
 import type { Frame } from './measure'
+import { type Course, makeCourse, type Theme, THEMES } from './course'
 import { layOut, type Room as Site, type Section } from './path'
 
 export interface Tier { cols: number[]; rows: number; w: number; d: number; h: number }
@@ -83,7 +84,10 @@ export class SlotBook {
 export const VIBES = ['hangar', 'garden', 'relic', 'neon', 'cryo', 'foundry'] as const
 export type VibeName = (typeof VIBES)[number]
 
-export interface RoomPlan { ns: string; frame: Frame; tier: number; gone: boolean; vibe: VibeName; slots: SlotBook }
+export interface RoomPlan { ns: string; frame: Frame; tier: number; gone: boolean; vibe: VibeName; slots: SlotBook; course?: Course }
+
+/** Every cluster has these, and they are mostly empty. They come last, so that the courses at the start lead somewhere. */
+const QUIET = new Set(['default', 'kube-public', 'kube-node-lease'])
 
 export interface PowerSlot { u: number; v: number }
 export function powerSlot(i: number): PowerSlot { return { u: i % 2 ? 4.6 : -4.6, v: 5 + Math.floor(i / 2) * 6 + (i % 2 ? 2.4 : 0) } }
@@ -103,9 +107,13 @@ export class ShipPlan {
   update(store: Store): boolean {
     const before = this.signature()
     const byRoom = groupPods(store)
-    const names = [...store.data.namespaces.values()].sort((a, b) => a.created - b.created || (a.name < b.name ? -1 : 1))
+    const names = [...store.data.namespaces.values()].sort((a, b) => +QUIET.has(a.name) - +QUIET.has(b.name) || a.created - b.created || (a.name < b.name ? -1 : 1))
     for (const n of names) {
-      if (!this.rooms.some(r => r.ns === n.name)) this.rooms.push({ ns: n.name, frame: { x: 0, y: 0, z: 0, ry: 0 }, tier: 0, gone: false, vibe: this.pickVibe(n.name), slots: new SlotBook() })
+      if (!this.rooms.some(r => r.ns === n.name)) {
+        // The way to the first rooms leads through parkour courses. What the course is like fits the look of its room.
+        const theme: Theme | undefined = THEMES[this.rooms.length]
+        this.rooms.push({ ns: n.name, frame: { x: 0, y: 0, z: 0, ry: 0 }, tier: 0, gone: false, vibe: theme ?? this.pickVibe(n.name), slots: new SlotBook(), course: theme && makeCourse(n.name, theme) })
+      }
     }
     for (const r of this.rooms) {
       r.gone = !store.data.namespaces.has(r.ns)
@@ -115,7 +123,7 @@ export class ShipPlan {
     const nodes = [...store.data.nodes.values()].sort(byAge)
     this.nodes = [...this.nodes.filter(n => store.data.nodes.has(n)), ...nodes.map(n => n.name).filter(n => !this.nodes.includes(n))]
     this.powerDepth = Math.max(this.powerDepth, 5 + Math.max(1, Math.ceil(this.nodes.length / 2)) * 6)
-    const sites: Site[] = this.rooms.map(r => ({ seed: r.ns, w: TIERS[r.tier].w, d: TIERS[r.tier].d }))
+    const sites: Site[] = this.rooms.map(r => ({ seed: r.ns, w: TIERS[r.tier].w, d: TIERS[r.tier].d, course: r.course }))
     const plan = layOut(sites, this.powerDepth)
     this.path = plan.sections
     this.rooms.forEach((r, i) => { r.frame = plan.frames[i] })

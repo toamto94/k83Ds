@@ -1,6 +1,6 @@
 import type { Card } from './describe'
 import type { ShipPlan } from './plan/ship'
-import { along, outline } from './plan/path'
+import { along, outline, shaftFrame } from './plan/path'
 import { CORRIDOR_W, type Frame, LIFT, place, POWER, POWER_FRAME, TIERS, WALL } from './plan/ship'
 
 type Child = Node | string | null | false | undefined
@@ -42,9 +42,12 @@ export class UI {
   private aim = h('div', { className: 'aim', hidden: true }, this.aimTitle, h('div', {}, this.aimSub), h('div', {}, h('kbd', {}, 'E'), this.aimKey), this.aimSite)
   private hintKey = h('kbd'); private hintText = h('span')
   private hint = h('div', { className: 'hint', hidden: true }, this.hintKey, this.hintText)
+  private runTime = h('b'); private runNote = h('span')
+  private run = h('div', { className: 'run', hidden: true }, this.runTime, this.runNote)
+  private cheer = h('div', { className: 'cheer', role: 'status' })
   private card = h('aside', { className: 'card', hidden: true })
   private toasts = h('div', { className: 'toasts', role: 'status' })
-  private hud = h('div', { hidden: true }, h('div', { className: 'place' }, this.title, this.sub), this.dot, this.aim, this.hint, this.card,
+  private hud = h('div', { hidden: true }, h('div', { className: 'place' }, this.title, this.sub), this.dot, this.aim, this.hint, this.run, this.cheer, this.card,
     h('div', { className: 'keys' }, h('span', {}, h('kbd', {}, 'M'), 'Map'), h('span', {}, h('kbd', {}, 'Space'), 'Jump'), h('span', {}, h('kbd', {}, 'C'), 'Creep'), h('span', {}, h('kbd', {}, 'Shift'), 'Run'), h('span', {}, h('kbd', {}, 'Esc'), 'Menu')))
   private go = h('button', { className: 'go', disabled: true, onclick: () => this.on.play() }, 'Reading the cluster…')
   private intro = h('p', {}, 'This ship is your Kubernetes cluster. Every room is a namespace and every engine is a pod.')
@@ -61,7 +64,7 @@ export class UI {
     const key = (k: string, what: string) => [h('span', {}, ...k.split(' ').map(x => h('kbd', {}, x))), h('span', {}, what)]
     this.sheet = h('section', { className: 'sheet' }, h('div', {},
       h('h1', {}, 'k83Ds'), this.intro, this.go,
-      h('div', { className: 'controls' }, ...key('W A S D', 'Walk'), ...key('Mouse', 'Look around'), ...key('Space', 'Jump'), ...key('C', 'Hold to creep'), ...key('E', 'Inspect, use the lift'), ...key('Click', 'Open the site on a big display'), ...key('M', 'Map and fast travel'), ...key('Shift', 'Run')),
+      h('div', { className: 'controls' }, ...key('W A S D', 'Walk'), ...key('Mouse', 'Look around'), ...key('Space', 'Jump'), ...key('C', 'Hold to creep'), ...key('E', 'Inspect, use the lift'), ...key('Click', 'Open the site on a big display'), ...key('R', 'Start a parkour course again'), ...key('M', 'Map and fast travel'), ...key('Shift', 'Run')),
       h('div', { className: 'opts' }, h('label', { htmlFor: 'quality' }, 'Graphics'), quality, h('label', { htmlFor: 'volume' }, 'Volume'), volume, h('label', { htmlFor: 'sens' }, 'Mouse speed'), sens)))
     root.append(this.hud, this.offline, this.toasts, this.sheet, this.map, this.site, this.fade)
   }
@@ -87,6 +90,19 @@ export class UI {
   setHint(a: { key: string; text: string } | null) {
     this.hint.hidden = !a
     if (a) { this.hintKey.textContent = a.key; this.hintText.textContent = a.text }
+  }
+  /** The clock of a parkour course. */
+  setRun(a: { time: string; note: string } | null) {
+    this.run.hidden = !a
+    if (!a) return
+    this.runTime.textContent = a.time
+    if (this.runNote.textContent !== a.note) this.runNote.textContent = a.note
+  }
+  /** Large words in the middle for a moment. */
+  shout(title: string, sub = '') {
+    const e = h('div', {}, h('b', {}, title), h('span', {}, sub))
+    this.cheer.replaceChildren(e)
+    setTimeout(() => e.remove(), sub ? 5000 : 1800)
   }
   setCard(c: Card | null) {
     this.card.hidden = !c
@@ -123,7 +139,7 @@ export class UI {
   get mapOpen() { return !this.map.hidden }
   closeMap() { this.map.hidden = true }
   /** The deck plan, drawn from the same numbers as the ship itself. */
-  openMap(plan: ShipPlan, rooms: MapRoom[], me: { x: number; z: number; yaw: number; lower: boolean; here: string }) {
+  openMap(plan: ShipPlan, rooms: MapRoom[], me: { x: number; z: number; yaw: number; lower: boolean; here: string }, times: (ns: string) => string | null) {
     // The bow points to the right: ship z runs to the right and ship x runs up, so left and right on the
     // plan are left and right on the ship. Rooms keep their true place and angle, but every name is written level and sized to fit, whichever way its room is turned.
     const info = new Map(rooms.map(r => [r.id, r])), HALF = 63, seen: { x: number; y: number }[] = []
@@ -147,7 +163,15 @@ export class UI {
     const off = CORRIDOR_W / 2 + WALL, lift = { x: off, y: 0, z: LIFT.z, ry: Math.PI / 2 }
     const halls = corridor.map(c => svg('polygon', { class: 'hall', points: poly(c) }))
     const bars = plan.path.flatMap(c => { const o = c.obstacle; return o ? [svg('polygon', { class: 'bar', points: poly([along(c, o.at, -2.5), along(c, o.at + o.len, -2.5), along(c, o.at + o.len, 2.5), along(c, o.at, 2.5)]) }, svg('title', {}, { gap: 'A gap to jump', crawl: 'A hole to creep through', climb: 'Cargo to climb' }[o.kind]))] : [] })
-    const main = [...halls, room('bridge', { x: 0, y: 0, z: -WALL, ry: Math.PI }, 18, 16), room('power', POWER_FRAME, POWER.w, plan.powerDepth),
+    const shafts = plan.path.flatMap(c => {
+      if (!c.shaft) return []
+      const f = shaftFrame(c), { w, len, pads, ns } = c.shaft.course, side = Math.sin(f.ry) + 0.001 < 0 && Math.cos(f.ry) < 0 ? -1 : 1, mid = place(f, side * (w / 2 + 1.5 + 6 * Math.abs(Math.sin(f.ry))), len / 2), time = times(ns)
+      return [svg('g', { class: time ? 'course won' : 'course' }, svg('polygon', { points: poly([place(f, -w / 2, 0), place(f, w / 2, 0), place(f, w / 2, len), place(f, -w / 2, len)]) }),
+        svg('path', { d: pads.map((p, i) => { const q = place(f, p.u, p.v); return `${i ? 'L' : 'M'}${q.z.toFixed(2)} ${(-q.x).toFixed(2)}` }).join('') }),
+        ...pads.slice(1, -1).map(p => { const q = place(f, p.u, p.v); return svg('circle', { cx: q.z, cy: -q.x, r: p.kind === 'rest' ? 1.3 : 0.7 }) }),
+        svg('text', { class: 's', x: mid.z, y: -mid.x + 0.6, 'font-size': 2.1 }, time ?? 'Not completed'), svg('title', {}, `Parkour course to ${ns}`))]
+    })
+    const main = [...halls, ...shafts, room('bridge', { x: 0, y: 0, z: -WALL, ry: Math.PI }, 18, 16), room('power', POWER_FRAME, POWER.w, plan.powerDepth),
       svg('polygon', { class: 'hall', points: poly([place(lift, -1.6, 0), place(lift, 1.6, 0), place(lift, 1.6, 3.2), place(lift, -1.6, 3.2)]) }), svg('text', { class: 's', x: LIFT.z, y: -off - 1.2, 'font-size': 1.1 }, 'Lift'),
       ...plan.rooms.map(r => room(`room:${r.ns}`, r.frame, TIERS[r.tier].w, TIERS[r.tier].d)), ...bars]
     // The lowest deck is drawn on its own, beyond everything that is in its way.
@@ -159,7 +183,7 @@ export class UI {
       svg('path', { d: `M${LIFT.z} ${-off - 3.2} V${-under}`, stroke: '#ffffff40', 'stroke-width': 0.15, 'stroke-dasharray': '.6 .6' }), ...main, lower,
       svg('path', { d: 'M0 -1.9 L1.3 1.5 L0 .8 L-1.3 1.5Z', class: 'me', transform: `translate(${at.x} ${at.y}) rotate(${me.lower ? 180 : -90 - (me.yaw * 180) / Math.PI})` }))
     this.map.replaceChildren(
-      h('header', {}, h('div', {}, h('h2', {}, 'Deck plan'), h('p', {}, 'Choose a room to go there. ', h('i', { className: 'mark' }), 'Something to jump, climb or creep through')), h('button', { className: 'plain', onclick: () => this.on.closeMap() }, 'Close map')),
+      h('header', {}, h('div', {}, h('h2', {}, 'Deck plan'), h('p', {}, 'Choose a room to go there. ', h('i', { className: 'mark' }), 'Something to jump, climb or creep through', h('i', { className: 'mark ring' }), 'Parkour course with your best time')), h('button', { className: 'plain', onclick: () => this.on.closeMap() }, 'Close map')),
       h('div', { className: 'scroll' }, s as unknown as Node))
     this.map.hidden = false
     this.map.querySelector('.me')?.scrollIntoView({ block: 'center', inline: 'center' })

@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { place, unplace, type Frame } from '../plan/ship'
+import type { Box, Solid } from '../plan/motion'
 import type { Display } from './display'
 
 /** Something the player can look at and read. `ref` is `kind:id` in the store. */
@@ -9,8 +10,6 @@ export interface Target {
   reach?: number; hit?: (eye: THREE.Vector3, dir: THREE.Vector3) => number | null
 }
 export interface Lamp { pos: THREE.Vector3; color: THREE.Color; power: number; reach: number; key?: boolean; flicker?: () => number }
-/** An upright box, turned by `ry`. `y0` and `y1` are heights above the deck: the player can stand on it or creep below it. */
-export interface Box { x: number; z: number; ry: number; hx: number; hz: number; y0: number; y1: number }
 export const TALL = 99
 /** A looping sound in the world, chosen by distance. */
 export interface Hum { pos: THREE.Vector3; kind: 'engine' | 'broken' | 'generator' | 'reactor'; level: () => number; pitch: () => number }
@@ -20,7 +19,7 @@ export class Cell {
   readonly group = new THREE.Group()
   floors: THREE.Object3D[] = []
   lamps: Lamp[] = []
-  walls: Box[] = []
+  walls: Solid[] = []
   /** Holes in the deck. */
   gaps: Box[] = []
   /** The highest point the player's head can reach. */

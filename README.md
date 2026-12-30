@@ -23,12 +23,23 @@ If the cluster is empty, `kubectl apply -f examples/demo-workloads.yaml` adds a 
 | `C` | Creep, while you hold it |
 | `E` | Inspect, use the lift |
 | Click | Open the site on a big display |
+| `R` | Start a parkour course again |
 | `M` | Map and fast travel |
 | `Esc` | Menu with graphics, volume and mouse speed |
 
-The way to a namespace is part of the game: there are gaps to jump, cargo to climb and a duct to creep through. If you fall, you are back at the edge. Fast travel on the map leads around every obstacle.
+The ship is broken, and the way to a namespace is part of the game.
+
+**Parkour courses** lead to the first three rooms, through tall shafts that are torn open to space. Each has its own idea: cargo platforms on cranes, mushrooms that throw you up, and tiles that come and go to a beat. A fall takes you back to the last checkpoint. The clock runs from the first jump, and the browser remembers your best times.
+
+**The corridor** behind them has smaller obstacles: gaps to jump, cargo to climb and a duct to creep through.
 
 ![A gap in the main corridor](docs/corridor.jpg)
+
+Fast travel on the map leads around all of it.
+
+![A course with mushrooms that throw you up](docs/course.jpg)
+
+Every course is generated from the name of its namespace, so it stays the same whatever the pods do. The generator plays each jump with the game's own movement code (`web/src/plan/course.ts`, `motion.ts`) and keeps only what can be reached.
 
 ## What is what
 

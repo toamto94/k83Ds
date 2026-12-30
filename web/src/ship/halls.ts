@@ -7,12 +7,13 @@ import { Kit } from '../gfx/kit'
 import type { Materials } from '../gfx/materials'
 import { Sign, text } from '../gfx/signs'
 import { rng } from '../plan/random'
-import { along, mitre, type ObstacleKind, onSection, outline, type Section } from '../plan/path'
+import { along, mitre, type ObstacleKind, onSection, outline, type Section, span } from '../plan/path'
 import { CORRIDOR_H, CORRIDOR_W, DOOR, LIFT, LOWER_Y, POWER, POWER_FRAME, powerSlot, type ShipPlan, WALL } from '../plan/ship'
 import { Cell, TALL } from './cell'
 import { haze, LOOK, white } from './engine'
 import { CORRIDOR, css, HEALTH_COLOR, nodeColor } from './look'
 import { obstacle } from './obstacles'
+import { Shaft } from './shaft'
 import { ceiling, deck, lampSteps, shell, SHIP, type Style, wall } from './shell'
 
 const GiB = 2 ** 30
@@ -23,7 +24,9 @@ export class Corridor extends Cell {
   private flow: THREE.ShaderMaterial
   private shape: [number, number][][]
   private parts: THREE.Group[] = []
-  constructor(readonly path: Section[], mats: Materials) {
+  readonly shafts: Shaft[] = []
+  /** Shafts of an older corridor that did not change are taken over from `old`. */
+  constructor(readonly path: Section[], mats: Materials, old: Shaft[] = []) {
     super('corridor', { x: 0, y: 0, z: 0, ry: 0 }, CORRIDOR_W, 0)
     this.title = 'Main corridor'
     this.flow = flowMaterial(mats.time)
@@ -31,6 +34,16 @@ export class Corridor extends Cell {
     this.shape = path.map((_, i) => outline(path, i))
     this.roof = CORRIDOR_H - 0.3
     path.forEach((c, i) => this.section(c, i, mats))
+    path.forEach((c, i) => {
+      if (!c.shaft) return
+      const s = old.find(o => o.key === Shaft.keyOf(c) && o.number === this.shafts.length) ?? new Shaft(c, this.shafts.length, mats)
+      this.shafts.push(s)
+      this.parts[i].add(s.group)
+      this.floors.push(...s.floors)
+      this.lamps.push(...s.lamps)
+      this.walls.push(...s.walls)
+      this.gaps.push(s.pit)
+    })
     this.group.add(this.lines)
   }
 
@@ -40,18 +53,21 @@ export class Corridor extends Cell {
     this.parts.push(part)
     // Walls are cut into chunks between doors so that distant parts can be culled.
     for (const s of [-1, 1] as const) {
-      const { from, to } = mitre(path, i, s * W), at = c.doors.filter(d => d.side === s).map(d => d.s).sort((a, b) => a - b), cuts = [from, ...at.slice(1).map((d, j) => (d + at[j]) / 2), to]
+      const ends = mitre(path, i, s * W)
+      for (const [from, to] of c.shaft ? [[ends.from, c.shaft.at], [c.shaft.at + c.shaft.course.len, ends.to]] : [[ends.from, ends.to]]) {
+      const at = c.doors.filter(d => d.side === s && d.s > from && d.s < to).map(d => d.s).sort((a, b) => a - b), cuts = [from, ...at.slice(1).map((d, j) => (d + at[j]) / 2), to]
       for (let j = 0; j < cuts.length - 1; j++) {
         const a = cuts[j], b = cuts[j + 1], door = at[j] as number | undefined, k = new Kit(), len = b - a, p = along(c, s > 0 ? a : b, s * W)
         k.move(p.x, 0, p.z, c.th - (s * Math.PI) / 2, () => wall(k, len, H, st, r, { doors: door === undefined ? [] : [s > 0 ? door - a : b - door] }))
         k.build(mats, part)
         for (const [x, y] of door === undefined ? [[a, b]] : [[a, door - DOOR.w / 2], [door + DOOR.w / 2, b]]) this.block(c, s * (W - 0.05), (x + y) / 2, 0.2, (y - x) / 2)
       }
+      }
     }
     // The straight part of deck and ceiling ends where the inner wall of a bend ends. A wedge fills the rest.
-    const l = mitre(path, i, -W), q = mitre(path, i, W), a = Math.max(l.from, q.from), b = Math.min(l.to, q.to), o = c.obstacle
+    const l = mitre(path, i, -W), q = mitre(path, i, W), a = Math.max(l.from, q.from), b = Math.min(l.to, q.to), o = c.obstacle, runs = c.shaft ? [[a, c.shaft.at], [c.shaft.at + c.shaft.course.len, b]] : [[a, b]]
     const roof = new Kit(), base = along(c, 0)
-    roof.move(base.x, 0, base.z, c.th, () => { for (let v = a; v < b - 0.01; v += 18) ceiling(roof, CORRIDOR_W, v, Math.min(b, v + 18), H, { ...st, lower: new THREE.Color(st.lower).lerp(new THREE.Color(0x9aa3a8), 0.35) }, r) })
+    roof.move(base.x, 0, base.z, c.th, () => { for (const [v0, v1] of runs) for (let v = v0; v < v1 - 0.01; v += 18) ceiling(roof, CORRIDOR_W, v, Math.min(v1, v + 18), H, { ...st, lower: new THREE.Color(st.lower).lerp(new THREE.Color(0x9aa3a8), 0.35) }, r) })
     // Beams hide the ends of the pipes at a bend.
     roof.move(base.x, 0, base.z, c.th, () => { for (const v of [...(i ? [a] : []), ...(last ? [] : [b])]) roof.box('metal', 0, H - 0.25, v, CORRIDOR_W, 0.5, 0.2, { color: st.rib ?? 0x3a4249, bevel: 0.05 }) })
     if (!last) this.bend(roof, i, st)
@@ -63,12 +79,12 @@ export class Corridor extends Cell {
       this.floors.push(deck(mats, g, CORRIDOR_W, v0, v1, st.floor))
       part.add(g)
     }
-    if (o?.kind === 'gap') { floor(a, o.at); floor(o.at + o.len, b) } else floor(a, b)
+    if (o?.kind === 'gap') { floor(a, o.at); floor(o.at + o.len, b) } else for (const [v0, v1] of runs) floor(v0, v1)
     if (!last) this.wedge(mats, part, path[i + 1], b, st)
     if (o) obstacle(this, part, mats, c, i)
 
     // Lamps keep away from what blocks them.
-    const k = new Kit(), free = o && o.kind !== 'gap' ? [[a, o.at], [o.at + o.len, b]] : [[a, b]], spots: Parameters<typeof haze>[2] = [], arches: number[] = []
+    const k = new Kit(), free = o && o.kind !== 'gap' ? [[a, o.at], [o.at + o.len, b]] : runs, spots: Parameters<typeof haze>[2] = [], arches: number[] = []
     for (const [v0, v1] of free) {
       if (v1 - v0 < 1.4) continue
       const n = Math.max(1, Math.round((v1 - v0) / 5))
@@ -151,8 +167,10 @@ export class Corridor extends Cell {
     this.floors.push(m)
   }
 
+  /** The shaft around a point, or null. */
+  shaftAt(x: number, z: number) { return this.shafts.find(s => s.holds(x, z)) ?? null }
   override contains(x: number, z: number) {
-    return this.shape.some(q => {
+    return !!this.shaftAt(x, z) || this.shape.some(q => {
       const side = q.map(([ax, az], i) => { const [bx, bz] = q[(i + 1) % 4]; return (bx - ax) * (z - az) - (bz - az) * (x - ax) })
       return side.every(v => v >= 0) || side.every(v => v <= 0)
     })
@@ -171,7 +189,7 @@ export class Corridor extends Cell {
       let run = 0
       tint.set(nodeColor(i))
       this.path.forEach((c, j) => {
-        const l = mitre(this.path, j, x - w), r = mitre(this.path, j, x + w), o = c.obstacle, first = POWER.z0 + POWER.w / 2, end = j === this.path.length - 1 ? 0.4 : 0
+        const l = mitre(this.path, j, x - w), r = mitre(this.path, j, x + w), o = span(c), first = POWER.z0 + POWER.w / 2, end = j === this.path.length - 1 ? 0.4 : 0
         // The lines dive below the deck wherever something is in the way.
         const parts: [number, number, number, number][] = o ? [[l.from, r.from, o.at - 0.5, o.at - 0.5], [o.at + o.len + 0.5, o.at + o.len + 0.5, l.to - end, r.to - end]] : [[j ? l.from : first, j ? r.from : first, l.to - end, r.to - end]]
         for (const [l0, r0, l1, r1] of parts) {
@@ -199,6 +217,8 @@ export class Corridor extends Cell {
     const at = this.path.reduce((best, _, i) => (near(i) < near(best) ? i : best), 0)
     for (const step of [-1, 1]) for (let i = at, bends = 0; this.path[i]; i += step) {
       this.parts[i].visible = bends < 3
+      // Little can be seen through a shaft: the openings to the corridor are small.
+      if (i !== at && this.path[i].shaft) bends++
       if (this.path[i + step] && Math.abs(this.path[i + step].th - this.path[i].th) > 0.2) bends++
     }
   }
@@ -220,7 +240,7 @@ export class Corridor extends Cell {
       before += c.len
     }
     let left = best.s
-    const c = to.path.find(p => (left <= p.len ? true : ((left -= p.len), false))) ?? to.path[to.path.length - 1], o = c.obstacle
+    const c = to.path.find(p => (left <= p.len ? true : ((left -= p.len), false))) ?? to.path[to.path.length - 1], o = span(c)
     left = Math.min(Math.max(left, 1), c.len - 1)
     if (o && left > o.at - 0.6 && left < o.at + o.len + 0.6) left = o.at - 0.6
     return along(c, left, Math.max(-1.6, Math.min(1.6, best.off)))
