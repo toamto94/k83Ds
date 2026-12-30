@@ -10,6 +10,13 @@ clusterName: ""
 # Namespaces that get no room.
 hideNamespaces: [kube-public, kube-node-lease]
 
+# Big displays show the websites behind the ingresses. These are the ports at
+# which your browser reaches the ingress controller. Local clusters often
+# publish it on others, such as 8080 and 8443.
+sites:
+  httpPort: 80
+  httpsPort: 443
+
 service:
   type: ClusterIP
   port: 80

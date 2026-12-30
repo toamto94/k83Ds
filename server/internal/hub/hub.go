@@ -88,6 +88,13 @@ func diff(old, next raw) Patch {
 	return p
 }
 
+// Watched reports whether any browser is connected.
+func (h *Hub) Watched() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.clients) > 0
+}
+
 func (h *Hub) subscribe() (chan []byte, []byte) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

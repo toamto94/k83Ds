@@ -44,7 +44,7 @@ export function demo(store: Store, nodes: number) {
       }
       set.workloads[id] = { kind, ns, name: app, desired: kind === 'Job' ? 0 : count, ready: count, created: now - 1000 }
       if (kind === 'Deployment' || kind === 'StatefulSet') set.services[`${ns}/${app}`] = { ns, name: app, type: 'ClusterIP', clusterIP: '10.96.0.10', ports: ['80/TCP'], pods, created: now }
-      if (['web', 'grafana', 'ghost'].includes(app)) set.ingresses[`${ns}/${app}`] = { ns, name: app, hosts: [`${app}.example.test`], services: [`${ns}/${app}`], tls: true, created: now }
+      if (['web', 'grafana', 'ghost'].includes(app)) set.ingresses[`${ns}/${app}`] = { ns, name: app, hosts: [`${app}.example.test`], services: [`${ns}/${app}`], tls: true, url: `https://${app}.example.test/`, code: app === 'grafana' ? 302 : 200, frame: [], created: now }
     }
   })
   set.events['x'] = { ns: 'shop', kind: 'Pod', object: Object.keys(set.pods).find(k => k.startsWith('shop/payments'))!.split('/')[1], reason: 'BackOff', message: 'Back-off restarting failed container', count: 41, last: now }

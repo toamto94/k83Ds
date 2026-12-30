@@ -37,6 +37,8 @@ type Source struct {
 	Ingresses    []*netv1.Ingress
 	NodeUsage    map[string]Usage
 	PodUsage     map[string]Usage
+	Sites        map[string]Site // by ingress
+	Ports        Ports
 	Hidden       map[string]bool // namespaces that get no room
 	Now          time.Time
 }
@@ -218,7 +220,8 @@ func Build(s Source) State {
 				}
 			}
 		}
-		st["ingresses"][key(i.Namespace, i.Name)] = Ingress{Namespace: i.Namespace, Name: i.Name, Hosts: sorted(hosts), Services: sorted(svcs), TLS: len(i.Spec.TLS) > 0, Created: i.CreationTimestamp.Unix()}
+		site := s.Sites[key(i.Namespace, i.Name)]
+		st["ingresses"][key(i.Namespace, i.Name)] = Ingress{Namespace: i.Namespace, Name: i.Name, Hosts: sorted(hosts), Services: sorted(svcs), TLS: len(i.Spec.TLS) > 0, URL: frontOf(i, s.Ports).url, Code: site.Code, Frame: site.Frame, Created: i.CreationTimestamp.Unix()}
 	}
 
 	for _, c := range s.Claims {

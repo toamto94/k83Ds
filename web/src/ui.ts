@@ -23,7 +23,7 @@ function svg(tag: string, attrs: Record<string, string | number>, ...kids: Child
 
 export interface Settings { quality: 'auto' | 'low' | 'medium' | 'high'; volume: number; sensitivity: number }
 export interface MapRoom { id: string; name: string; note: string; color: string }
-export interface Handlers { play: () => void; travel: (id: string) => void; closeMap: () => void; settings: (s: Settings) => void }
+export interface Handlers { play: () => void; travel: (id: string) => void; closeMap: () => void; closeSite: () => void; settings: (s: Settings) => void }
 
 /** Breaks a long name at a dash, the way namespaces are written. */
 function split(name: string, max: number): string[] {
@@ -37,7 +37,8 @@ export class UI {
   private offline = h('div', { className: 'offline', hidden: true, role: 'status' }, 'Connection to the cluster lost, trying again')
   private dot = h('div', { className: 'dot' })
   private aimTitle = h('b'); private aimSub = h('span'); private aimKey = h('span')
-  private aim = h('div', { className: 'aim', hidden: true }, this.aimTitle, h('div', {}, this.aimSub), h('div', {}, h('kbd', {}, 'E'), this.aimKey))
+  private aimClick = h('span'); private aimSite = h('div', { hidden: true }, h('kbd', {}, 'Click'), this.aimClick)
+  private aim = h('div', { className: 'aim', hidden: true }, this.aimTitle, h('div', {}, this.aimSub), h('div', {}, h('kbd', {}, 'E'), this.aimKey), this.aimSite)
   private card = h('aside', { className: 'card', hidden: true })
   private toasts = h('div', { className: 'toasts', role: 'status' })
   private hud = h('div', { hidden: true }, h('div', { className: 'place' }, this.title, this.sub), this.dot, this.aim, this.card,
@@ -46,6 +47,7 @@ export class UI {
   private intro = h('p', {}, 'This ship is your Kubernetes cluster. Every room is a namespace and every engine is a pod.')
   private sheet: HTMLElement
   private map = h('section', { className: 'map', hidden: true })
+  private site = h('header', { className: 'site', hidden: true })
   private fade = h('div', { className: 'fade' })
 
   constructor(root: HTMLElement, private on: Handlers, s: Settings) {
@@ -56,9 +58,9 @@ export class UI {
     const key = (k: string, what: string) => [h('span', {}, ...k.split(' ').map(x => h('kbd', {}, x))), h('span', {}, what)]
     this.sheet = h('section', { className: 'sheet' }, h('div', {},
       h('h1', {}, 'k83Ds'), this.intro, this.go,
-      h('div', { className: 'controls' }, ...key('W A S D', 'Walk'), ...key('Mouse', 'Look around'), ...key('E', 'Inspect, use the lift'), ...key('M', 'Map and fast travel'), ...key('Shift', 'Run')),
+      h('div', { className: 'controls' }, ...key('W A S D', 'Walk'), ...key('Mouse', 'Look around'), ...key('E', 'Inspect, use the lift'), ...key('Click', 'Open the site on a big display'), ...key('M', 'Map and fast travel'), ...key('Shift', 'Run')),
       h('div', { className: 'opts' }, h('label', { htmlFor: 'quality' }, 'Graphics'), quality, h('label', { htmlFor: 'volume' }, 'Volume'), volume, h('label', { htmlFor: 'sens' }, 'Mouse speed'), sens)))
-    root.append(this.hud, this.offline, this.toasts, this.sheet, this.map, this.fade)
+    root.append(this.hud, this.offline, this.toasts, this.sheet, this.map, this.site, this.fade)
   }
 
   ready() { if (this.go.disabled) { this.go.disabled = false; this.go.textContent = 'Board the ship'; this.go.focus() } }
@@ -69,13 +71,15 @@ export class UI {
   }
   setPlace(title: string, sub: string) { if (this.title.textContent !== title) this.title.textContent = title; if (this.sub.textContent !== sub) this.sub.textContent = sub }
   setOnline(on: boolean) { this.offline.hidden = on }
-  setAim(a: { title: string; sub: string; color: string; action: string } | null) {
+  setAim(a: { title: string; sub: string; color: string; action: string; click?: string } | null) {
     this.aim.hidden = !a
     if (!a) return
     this.aim.style.setProperty('--c', a.color)
     this.aimTitle.textContent = a.title
     this.aimSub.textContent = a.sub
     this.aimKey.textContent = a.action
+    this.aimSite.hidden = !a.click
+    this.aimClick.textContent = a.click ?? ''
   }
   setCard(c: Card | null) {
     this.card.hidden = !c
@@ -86,6 +90,15 @@ export class UI {
       h('dl', {}, ...c.rows.flatMap(([a, b]) => [h('dt', {}, a), h('dd', {}, b)])),
       ...(c.list ?? []).filter(l => l.items.length).flatMap(l => [h('h3', {}, l.title), h('ul', { style: 'padding:0' }, ...l.items.map(i => h('li', {}, h('b', { className: i.bad ? 'bad' : '' }, i.a), h('span', {}, i.b))))]),
       h('div', { className: 'shut' }, h('kbd', {}, 'E'), 'Close'))
+  }
+  /** The bar above a site that the player uses. The site itself lies behind this layer. */
+  setSite(s: { name: string; url: string } | null) {
+    this.site.hidden = !s
+    this.hud.hidden = !!s
+    if (!s) return
+    this.site.replaceChildren(h('div', {}, h('b', {}, s.name), h('span', {}, s.url)),
+      h('a', { className: 'plain', href: s.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open in a new tab'),
+      h('button', { className: 'plain', onclick: () => this.on.closeSite() }, 'Back to the ship'))
   }
   toast(text: string) {
     const t = h('div', { className: 'toast' }, text)
