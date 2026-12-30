@@ -18,6 +18,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	metrics "k8s.io/metrics/pkg/client/clientset/versioned"
 
+	"github.com/toamto94/k83ds/server/internal/act"
 	"github.com/toamto94/k83ds/server/internal/hub"
 	"github.com/toamto94/k83ds/server/internal/world"
 )
@@ -31,15 +32,17 @@ func main() {
 	var ports world.Ports
 	flag.IntVar(&ports.HTTP, "site-http-port", 80, "port at which browsers reach the ingress controller")
 	flag.IntVar(&ports.HTTPS, "site-https-port", 443, "the same for HTTPS")
+	actIn := flag.String("action-namespaces", "", "comma-separated namespaces in which players may act; empty switches actions off")
+	actMax := flag.Int("action-max-replicas", 10, "most pods to which a player may scale a workload")
 	flag.Parse()
 
-	if err := run(*addr, *web, *kubeconfig, *name, *hide, ports); err != nil {
+	if err := run(*addr, *web, *kubeconfig, *name, *hide, ports, set(*actIn), int32(*actMax)); err != nil {
 		slog.Error("stopped", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(addr, web, kubeconfig, name, hide string, ports world.Ports) error {
+func run(addr, web, kubeconfig, name, hide string, ports world.Ports, actIn map[string]bool, actMax int32) error {
 	// With an empty path this falls back to the service account in the pod.
 	cfg, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
 	if err != nil {
@@ -54,19 +57,12 @@ func run(addr, web, kubeconfig, name, hide string, ports world.Ports) error {
 	if err != nil {
 		return err
 	}
-	hidden := map[string]bool{}
-	for _, n := range strings.Split(hide, ",") {
-		if n = strings.TrimSpace(n); n != "" {
-			hidden[n] = true
-		}
-	}
-
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	h := hub.New()
 	var ready atomic.Bool
-	w := &world.Watcher{Client: client, Metrics: usage, Name: name, Hidden: hidden, Publish: h.Publish, Ports: ports, Watched: h.Watched, Ready: func() {
+	w := &world.Watcher{Client: client, Metrics: usage, Name: name, Hidden: set(hide), Actions: actIn, Publish: h.Publish, Ports: ports, Watched: h.Watched, Ready: func() {
 		ready.Store(true)
 		slog.Info("the cluster is loaded")
 	}}
@@ -83,6 +79,15 @@ func run(addr, web, kubeconfig, name, hide string, ports world.Ports) error {
 		ok(w, r)
 	})
 	mux.Handle("GET /api/stream", h)
+	if len(actIn) > 0 {
+		code := os.Getenv("ACTION_CODE")
+		a := act.New(client, actIn, actMax, code)
+		if code == "" {
+			slog.Info("players need this access code to act on the cluster", "code", a.Code)
+		}
+		// Other websites that the player has open must not act in their name.
+		mux.Handle("POST /api/actions", http.NewCrossOriginProtection().Handler(a))
+	}
 	mux.Handle("GET /", static(web))
 
 	srv := &http.Server{Addr: addr, Handler: secure(mux), ReadHeaderTimeout: 10 * time.Second}
@@ -99,6 +104,17 @@ func run(addr, web, kubeconfig, name, hide string, ports world.Ports) error {
 		return err
 	}
 	return nil
+}
+
+// set reads a comma-separated list.
+func set(list string) map[string]bool {
+	out := map[string]bool{}
+	for _, n := range strings.Split(list, ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			out[n] = true
+		}
+	}
+	return out
 }
 
 func static(dir string) http.Handler {

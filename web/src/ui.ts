@@ -1,3 +1,4 @@
+import type { Action } from './actions'
 import type { Card } from './describe'
 import type { ShipPlan } from './plan/ship'
 import { along, outline, shaftFrame } from './plan/path'
@@ -22,7 +23,7 @@ function svg(tag: string, attrs: Record<string, string | number>, ...kids: Child
   return e
 }
 
-export interface Settings { quality: 'auto' | 'low' | 'medium' | 'high'; volume: number; music: number; sensitivity: number; fps: boolean }
+export interface Settings { quality: 'auto' | 'low' | 'medium' | 'high'; volume: number; music: number; sensitivity: number; fps: boolean; code: string }
 export interface MapRoom { id: string; name: string; note: string; color: string }
 export interface Handlers { play: () => void; travel: (id: string) => void; closeMap: () => void; closeSite: () => void; settings: (s: Settings) => void }
 
@@ -41,7 +42,7 @@ export class UI {
   private aimClick = h('span'); private aimSite = h('div', { hidden: true }, h('kbd', {}, 'Click'), this.aimClick)
   private aim = h('div', { className: 'aim', hidden: true }, this.aimTitle, h('div', {}, this.aimSub), h('div', {}, h('kbd', {}, 'E'), this.aimKey), this.aimSite)
   private hintKey = h('kbd'); private hintText = h('span')
-  private hint = h('div', { className: 'hint', hidden: true }, this.hintKey, this.hintText)
+  private hint = h('div', { className: 'tip', hidden: true }, this.hintKey, this.hintText)
   private runTime = h('b'); private runNote = h('span')
   private run = h('div', { className: 'run', hidden: true }, this.runTime, this.runNote)
   private cheer = h('div', { className: 'cheer', role: 'status' })
@@ -50,6 +51,9 @@ export class UI {
   private hud = h('div', { hidden: true }, h('div', { className: 'place' }, this.title, this.sub), this.dot, this.aim, this.hint, this.run, this.cheer, this.card,
     h('div', { className: 'keys' }, h('span', {}, h('kbd', {}, 'M'), 'Map'), h('span', {}, h('kbd', {}, 'Space'), 'Jump'), h('span', {}, h('kbd', {}, 'C'), 'Creep'), h('span', {}, h('kbd', {}, 'Shift'), 'Run'), h('span', {}, h('kbd', {}, 'Esc'), 'Menu')))
   private go = h('button', { className: 'go', disabled: true, onclick: () => this.on.play() }, 'Reading the cluster…')
+  private code = h('input', { id: 'code', type: 'text', autocomplete: 'off', spellcheck: false, oninput: () => this.push() })
+  private codeRow = h('div', { className: 'opts', hidden: true }, h('label', { htmlFor: 'code' }, 'Access code'), this.code)
+  private push: () => void
   private intro = h('p', {}, 'This ship is your Kubernetes cluster. Every room is a namespace and every engine is a pod.')
   private sheet: HTMLElement
   private map = h('section', { className: 'map', hidden: true })
@@ -61,11 +65,12 @@ export class UI {
     const quality = h('select', { id: 'quality', onchange: () => push() }, ...(['auto', 'low', 'medium', 'high'] as const).map(q => h('option', { value: q, selected: q === s.quality }, { auto: 'Automatic', low: 'Low', medium: 'Medium', high: 'High' }[q])))
     const range = (id: string, value: number, min: number, max: number) => h('input', { id, type: 'range', min, max, step: 0.05, value, oninput: () => push() })
     const volume = range('volume', s.volume, 0, 1), music = range('music', s.music, 0, 1), fps = h('input', { id: 'fps', type: 'checkbox', checked: s.fps, onchange: () => push() }), sens = range('sens', s.sensitivity, 0.3, 2.5)
-    const push = () => this.on.settings({ quality: quality.value as Settings['quality'], volume: +volume.value, music: +music.value, sensitivity: +sens.value, fps: fps.checked })
+    this.code.value = s.code
+    const push = this.push = () => this.on.settings({ quality: quality.value as Settings['quality'], volume: +volume.value, music: +music.value, sensitivity: +sens.value, fps: fps.checked, code: this.code.value.trim() })
     const key = (k: string, what: string) => [h('span', {}, ...k.split(' ').map(x => h('kbd', {}, x))), h('span', {}, what)]
     this.sheet = h('section', { className: 'sheet' }, h('div', {},
-      h('h1', {}, 'k83Ds'), this.intro, this.go,
-      h('div', { className: 'controls' }, ...key('W A S D', 'Walk'), ...key('Mouse', 'Look around'), ...key('Space', 'Jump'), ...key('C', 'Hold to creep'), ...key('E', 'Inspect, use the lift'), ...key('Click', 'Open the site on a big display'), ...key('R', 'Start a parkour course again'), ...key('M', 'Map and fast travel'), ...key('Shift', 'Run')),
+      h('h1', {}, 'k83Ds'), this.intro, this.go, this.codeRow,
+      h('div', { className: 'controls' }, ...key('W A S D', 'Walk'), ...key('Mouse', 'Look around'), ...key('Space', 'Jump'), ...key('C', 'Hold to creep'), ...key('E', 'Inspect, use the lift'), ...key('1 2 3', 'Act on the engine you inspect, where allowed'), ...key('Click', 'Open the site on a big display'), ...key('R', 'Start a parkour course again'), ...key('M', 'Map and fast travel'), ...key('Shift', 'Run')),
       h('div', { className: 'opts' }, h('label', { htmlFor: 'quality' }, 'Graphics'), quality, h('label', { htmlFor: 'volume' }, 'Volume'), volume, h('label', { htmlFor: 'music' }, 'Music'), music, h('label', { htmlFor: 'sens' }, 'Mouse speed'), sens, h('label', { htmlFor: 'fps' }, 'Show frame rate'), fps)))
     root.append(this.hud, this.offline, this.toasts, this.sheet, this.map, this.site, this.fade, this.rate)
   }
@@ -76,6 +81,8 @@ export class UI {
     this.hud.hidden = !on
     if (!on) { this.go.textContent = 'Continue'; this.intro.textContent = 'Paused. The cluster keeps running, and so does the ship.' }
   }
+  /** The code is asked for only where the installation allows actions. */
+  setActing(on: boolean) { this.codeRow.hidden = !on }
   setPlace(title: string, sub: string) { if (this.title.textContent !== title) this.title.textContent = title; if (this.sub.textContent !== sub) this.sub.textContent = sub }
   /** The small line with the frame rate, or null to hide it. */
   setRate(s: string | null) { this.rate.hidden = s === null; if (s !== null) this.rate.textContent = s }
@@ -107,15 +114,19 @@ export class UI {
     this.cheer.replaceChildren(e)
     setTimeout(() => e.remove(), sub ? 5000 : 1800)
   }
-  setCard(c: Card | null) {
+  /** `asking` is the action that waits for a yes. */
+  setCard(c: Card | null, actions: Action[] = [], asking: Action | null = null) {
     this.card.hidden = !c
     if (!c) return
     this.card.style.setProperty('--c', c.color)
-    this.card.replaceChildren(
+    const parts: Child[] = [
       h('div', { className: 'kind' }, c.kind), h('h2', {}, c.title), h('div', { className: 'state' }, c.state), h('p', { className: 'hint' }, c.hint),
+      asking ? h('div', { className: 'ask', role: 'alertdialog' }, h('p', {}, asking.question), h('span', {}, h('kbd', {}, 'Enter'), 'Yes'), h('span', {}, h('kbd', {}, 'E'), 'No'))
+        : !!actions.length && h('div', { className: 'acts' }, ...actions.map((a, i) => h('span', {}, h('kbd', {}, String(i + 1)), a.label))),
       h('dl', {}, ...c.rows.flatMap(([a, b]) => [h('dt', {}, a), h('dd', {}, b)])),
       ...(c.list ?? []).filter(l => l.items.length).flatMap(l => [h('h3', {}, l.title), h('ul', { style: 'padding:0' }, ...l.items.map(i => h('li', {}, h('b', { className: i.bad ? 'bad' : '' }, i.a), h('span', {}, i.b))))]),
-      h('div', { className: 'shut' }, h('kbd', {}, 'E'), 'Close'))
+      !asking && h('div', { className: 'shut' }, h('kbd', {}, 'E'), 'Close')]
+    this.card.replaceChildren(...parts.filter((k): k is Node | string => !!k))
   }
   /** The bar above a site that the player uses. The site itself lies behind this layer. */
   setSite(s: { name: string; url: string } | null) {
@@ -126,8 +137,8 @@ export class UI {
       h('a', { className: 'plain', href: s.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open in a new tab'),
       h('button', { className: 'plain', onclick: () => this.on.closeSite() }, 'Back to the ship'))
   }
-  toast(text: string) {
-    const t = h('div', { className: 'toast' }, text)
+  toast(text: string, good = false) {
+    const t = h('div', { className: good ? 'toast good' : 'toast' }, text)
     this.toasts.append(t)
     while (this.toasts.children.length > 3) this.toasts.firstChild!.remove()
     setTimeout(() => t.remove(), 9000)

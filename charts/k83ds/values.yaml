@@ -17,6 +17,17 @@ sites:
   httpPort: 80
   httpsPort: 443
 
+# Lets players replace pods and add or remove them, one at a time. This works
+# only in the namespaces listed here, which have to exist. The empty list keeps
+# the game read-only.
+actions:
+  namespaces: []
+  # Players enter this code once in the menu. Without one, the game invents a new
+  # code at every start and writes it to its log.
+  code: ""
+  # Players cannot scale a workload above this.
+  maxReplicas: 10
+
 service:
   type: ClusterIP
   port: 80

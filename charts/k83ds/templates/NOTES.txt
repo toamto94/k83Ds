@@ -3,3 +3,9 @@ The ship is ready. Open a connection to it:
   kubectl --namespace {{ .Release.Namespace }} port-forward service/{{ include "k83ds.name" . }} 8083:{{ .Values.service.port }}
 
 Then open http://localhost:8083 in a desktop browser.
+{{- if and .Values.actions.namespaces (not .Values.actions.code) }}
+
+Players may act in: {{ join ", " .Values.actions.namespaces }}. They need the access code from the log:
+
+  kubectl --namespace {{ .Release.Namespace }} logs deployment/{{ include "k83ds.name" . }} | grep "access code"
+{{- end }}

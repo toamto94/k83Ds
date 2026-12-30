@@ -40,6 +40,7 @@ type Source struct {
 	Sites        map[string]Site // by ingress
 	Ports        Ports
 	Hidden       map[string]bool // namespaces that get no room
+	Actions      map[string]bool // namespaces in which players may act
 	Now          time.Time
 }
 
@@ -63,7 +64,7 @@ func Build(s Source) State {
 		if s.Hidden[n.Name] {
 			continue
 		}
-		st["namespaces"][n.Name] = Namespace{Name: n.Name, Terminating: n.Status.Phase == corev1.NamespaceTerminating, Created: n.CreationTimestamp.Unix()}
+		st["namespaces"][n.Name] = Namespace{Name: n.Name, Terminating: n.Status.Phase == corev1.NamespaceTerminating, Actions: s.Actions[n.Name], Created: n.CreationTimestamp.Unix()}
 	}
 
 	add := func(w Workload) {

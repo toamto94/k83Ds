@@ -10,6 +10,9 @@ spec:
   template:
     metadata:
       labels: {{- include "k83ds.labels" . | nindent 8 }}
+      {{- with .Values.actions.code }}
+      annotations: {k83ds/action-code: {{ sha256sum (toString .) | quote }}}
+      {{- end }}
     spec:
       serviceAccountName: {{ include "k83ds.name" . }}
       {{- with .Values.imagePullSecrets }}
@@ -28,6 +31,13 @@ spec:
             - -hide-namespaces={{ join "," .Values.hideNamespaces }}
             - -site-http-port={{ .Values.sites.httpPort }}
             - -site-https-port={{ .Values.sites.httpsPort }}
+            - -action-namespaces={{ join "," .Values.actions.namespaces }}
+            - -action-max-replicas={{ .Values.actions.maxReplicas }}
+          {{- if and .Values.actions.namespaces .Values.actions.code }}
+          env:
+            - name: ACTION_CODE
+              valueFrom: {secretKeyRef: {name: {{ include "k83ds.name" . }}, key: action-code}}
+          {{- end }}
           ports:
             - {name: http, containerPort: 8080}
           readinessProbe:

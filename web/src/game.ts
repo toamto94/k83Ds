@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { act, actionsFor, canAct, type Action } from './actions'
 import { Sound } from './audio'
 import { controlPlanePart, type Store } from './data/store'
 import { describe, label } from './describe'
@@ -46,6 +47,9 @@ export class Game {
   private here!: Cell
   private aim: Target | null = null
   private open: string | null = null
+  /** The action that waits for the player's yes, and whether one is on its way. */
+  private asking: Action | null = null
+  private acting = false
   private broken: Set<string> | null = null
   private playing = false
   private known = new Set<ObstacleKind>()
@@ -120,6 +124,7 @@ export class Game {
     // A pod that crashes in a loop runs for a moment between crashes. Remember it, so that it raises one alarm.
     this.broken = new Set([...broken, ...[...(this.broken ?? [])].filter(id => this.store.data.pods.has(id) && (this.store.data.pods.get(id)!.restarts > 0))])
     if (this.open) this.showCard(this.open)
+    this.ui.setActing(canAct(this.store))
     this.ui.ready()
   }
 
@@ -207,7 +212,11 @@ export class Game {
     if (this.sites.using) { if (e.code === 'Escape') this.closeSite(); return }
     if (e.code === 'KeyM' || (e.code === 'Escape' && this.ui.mapOpen)) { if (this.ui.mapOpen) this.closeMap(); else this.openMap() }
     if (e.code === 'KeyR' && !this.ui.mapOpen && this.here === this.corridor && this.run.shaft) void this.ui.blink(() => { this.run.restart(); this.lights.reset() })
-    if (e.code === 'KeyE' && !this.ui.mapOpen) this.use()
+    if (this.ui.mapOpen) return
+    if (e.code === 'KeyE') this.use()
+    const n = /^(?:Digit|Numpad)([1-9])$/.exec(e.code)
+    if (n && this.open && !this.asking && !this.acting) this.ask(actionsFor(this.store, this.open)[+n[1] - 1])
+    if ((e.code === 'Enter' || e.code === 'NumpadEnter') && this.asking) void this.act(this.asking)
   }
   /** A click on a big display opens its site: in the game where that works, otherwise in a new tab. */
   private click() {
@@ -232,7 +241,24 @@ export class Game {
     const ref = this.aim?.ref ?? ''
     return ref.startsWith('ingresses:') ? this.store.data.ingresses.get(ref.slice(10)) : undefined
   }
+  private ask(a: Action | undefined) {
+    if (!a) return
+    this.sound.click()
+    this.asking = a
+    this.showCard(this.open)
+  }
+  private async act(a: Action) {
+    this.asking = null
+    this.showCard(this.open)
+    this.sound.click()
+    this.acting = true
+    const problem = await act(a.request, this.settings.code)
+    this.acting = false
+    this.ui.toast(problem ?? a.done, !problem)
+    if (!problem) this.sound.open()
+  }
   private use() {
+    if (this.asking) { this.asking = null; this.sound.click(); this.showCard(this.open); return }
     const ref = this.aim?.ref ?? null
     if (ref === 'lift') { this.sound.click(); if (this.lift.at) { this.lift.call(this.lift.at === 'main' ? 'lower' : 'main'); this.sound.liftStart() } return }
     const next = this.open && (!ref || ref === this.open) ? null : ref
@@ -241,8 +267,11 @@ export class Game {
   }
   private showCard(ref: string | null) {
     const c = ref ? describe(this.store, ref) : null
+    const actions = c && ref ? actionsFor(this.store, ref) : []
+    // A question about numbers that are no longer true is taken back.
+    if (ref !== this.open || !actions.some(x => JSON.stringify(x) === JSON.stringify(this.asking))) this.asking = null
     this.open = c ? ref : null
-    this.ui.setCard(c)
+    this.ui.setCard(c, actions, this.asking)
   }
 
   private openMap() {
