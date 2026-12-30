@@ -1,3 +1,5 @@
+# BuildKit fills this in. The classic builder needs it as a build argument, see the Makefile.
+ARG BUILDPLATFORM
 FROM --platform=$BUILDPLATFORM node:22-alpine AS web
 WORKDIR /src
 COPY web/package.json web/package-lock.json ./
