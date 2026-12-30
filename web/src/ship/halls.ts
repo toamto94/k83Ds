@@ -53,7 +53,7 @@ export class Corridor extends Cell {
     const roof = new Kit(), base = along(c, 0)
     roof.move(base.x, 0, base.z, c.th, () => { for (let v = a; v < b - 0.01; v += 18) ceiling(roof, CORRIDOR_W, v, Math.min(b, v + 18), H, { ...st, lower: new THREE.Color(st.lower).lerp(new THREE.Color(0x9aa3a8), 0.35) }, r) })
     // Beams hide the ends of the pipes at a bend.
-    roof.move(base.x, 0, base.z, c.th, () => { for (const v of [...(i ? [a + 0.1] : []), ...(last ? [] : [b - 0.1])]) roof.box('metal', 0, H - 0.25, v, CORRIDOR_W, 0.5, 0.2, { color: st.rib ?? 0x3a4249, bevel: 0.05 }) })
+    roof.move(base.x, 0, base.z, c.th, () => { for (const v of [...(i ? [a] : []), ...(last ? [] : [b])]) roof.box('metal', 0, H - 0.25, v, CORRIDOR_W, 0.5, 0.2, { color: st.rib ?? 0x3a4249, bevel: 0.05 }) })
     if (!last) this.bend(roof, i, st)
     roof.build(mats, part)
     const floor = (v0: number, v1: number) => {
