@@ -1,21 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import { Store } from '../src/data/store'
 import { demo } from '../src/data/demo'
-import { capacity, place, roomFrame, ShipPlan, SlotBook, slotPosition, TIERS } from '../src/plan/ship'
+import { onSection, outline, overlap, roomOutline } from '../src/plan/path'
+import { capacity, columnShift, MAX_SHIFT, place, ShipPlan, SlotBook, slotPosition, TIERS, unplace } from '../src/plan/ship'
 
 const load = (nodes = 4) => { const s = new Store(); demo(s, nodes); const p = new ShipPlan(); p.update(s); return { s, p } }
-const where = (p: ShipPlan) => p.rooms.map(r => [r.ns, r.side, r.z0])
+const where = (p: ShipPlan) => p.rooms.map(r => [r.ns, r.frame, r.vibe])
 
 describe('ship plan', () => {
   it('builds the same ship for the same cluster', () => expect(where(load().p)).toEqual(where(load().p)))
 
   it.each([1, 4, 12, 40])('keeps rooms apart and gives every pod a slot with %i nodes', n => {
     const { s, p } = load(n)
-    for (const side of [1, -1]) {
-      let end = 0
-      for (const r of p.rooms.filter(r => r.side === side)) { expect(r.z0).toBeGreaterThan(end); end = r.z0 + TIERS[r.tier].w }
-      expect(p.length).toBeGreaterThan(end)
-    }
+    const rooms = p.rooms.map(r => roomOutline(r.frame, TIERS[r.tier].w, TIERS[r.tier].d)), halls = p.path.map((_, i) => outline(p.path, i, 2.7))
+    rooms.forEach((a, i) => { for (const b of [...rooms.slice(i + 1), ...halls]) expect(overlap(a, b)).toBe(false) })
     const placed = p.rooms.flatMap(r => [...r.slots.slots().values()].filter(Boolean))
     expect(new Set(placed).size).toBe(placed.length)
     expect(placed.length).toBe(s.data.pods.size - 4) // four control plane pods are on the lower deck
@@ -24,7 +22,9 @@ describe('ship plan', () => {
   it('adds a new namespace at the end and leaves the others in place', () => {
     const { s, p } = load(), before = where(p)
     s.apply({ set: { namespaces: { aaa: { name: 'aaa', terminating: false, created: 9e9 } } } })
+    const path = p.path
     expect(p.update(s)).toBe(true)
+    p.path.slice(0, path.length - 1).forEach((c, i) => expect(c).toEqual(path[i]))
     expect(where(p).slice(0, before.length)).toEqual(before)
   })
 
@@ -47,12 +47,44 @@ describe('ship plan', () => {
 
   it('keeps engines inside their room', () => {
     TIERS.forEach((t, i) => {
-      const { u, v } = slotPosition(i, capacity(i) - 1)
+      const { u, v } = slotPosition(i, capacity(i) - 1, t.cols.map(() => MAX_SHIFT))
       expect(Math.abs(u) + 1.2).toBeLessThan(t.w / 2 + 0.01)
       expect(v + 2.5).toBeLessThan(t.d)
+      for (const n of ['a', 'b', 'c', 'd', 'e']) for (const x of columnShift(n, i)) { expect(x).toBeGreaterThanOrEqual(0); expect(x).toBeLessThanOrEqual(MAX_SHIFT) }
     })
-    expect(place(roomFrame(1, 10, 10), 0, 5).x).toBeCloseTo(7.8)
-    expect(place(roomFrame(-1, 10, 10), 0, 5).x).toBeCloseTo(-7.8)
+  })
+
+  it('converts between ship and room coordinates', () => {
+    const f = { x: 3, y: 0, z: -2, ry: 0.7 }, p = place(f, 1.5, 4), q = unplace(f, p.x, p.z)
+    expect(q.u).toBeCloseTo(1.5)
+    expect(q.v).toBeCloseTo(4)
+  })
+
+  it('bends the corridor and gives neighbours different looks', () => {
+    const { p } = load(4)
+    p.path.slice(1).forEach((c, i) => expect(c.th).not.toBe(p.path[i].th))
+    p.rooms.slice(1).forEach((r, i) => expect(r.vibe).not.toBe(p.rooms[i].vibe))
+  })
+
+  it('keeps obstacles clear of doors and bends', () => {
+    for (const n of [1, 4, 12, 40]) load(n).p.path.forEach((c, i, all) => {
+      const o = c.obstacle
+      if (!o) return
+      for (const d of c.doors) expect(d.s - 1.4).toBeGreaterThan(o.at + o.len)
+      const corners = outline(all, i).map(([x, z]) => onSection(c, x, z).s)
+      expect(o.at).toBeGreaterThan(Math.max(corners[0], corners[3]))
+      expect(o.at + o.len).toBeLessThan(Math.min(corners[1], corners[2]))
+    })
+  })
+
+  it('finds a place for sixty rooms of any size', () => {
+    const s = new Store(), set = { namespaces: {} as Record<string, object>, workloads: {} as Record<string, object> }
+    for (let i = 0; i < 60; i++) { set.namespaces[`ns-${i}`] = { name: `ns-${i}`, created: i }; set.workloads[`w${i}`] = { ns: `ns-${i}`, name: 'w', kind: 'Deployment', desired: (i * 37) % 90, ready: 0, created: i } }
+    s.apply({ full: true, set } as never)
+    const p = new ShipPlan()
+    p.update(s)
+    const rooms = p.rooms.map(r => roomOutline(r.frame, TIERS[r.tier].w, TIERS[r.tier].d)), halls = p.path.map((_, i) => outline(p.path, i, 2.7))
+    rooms.forEach((a, i) => { for (const b of [...rooms.slice(i + 1), ...halls]) if (overlap(a, b)) throw new Error(`room ${i} overlaps`) })
   })
 })
 

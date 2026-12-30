@@ -5,12 +5,18 @@ import { Kit } from '../gfx/kit'
 import type { Materials } from '../gfx/materials'
 import type { Cell } from './cell'
 
-export interface Style { accent: THREE.ColorRepresentation; panel: THREE.ColorRepresentation; lower: THREE.ColorRepresentation; light: THREE.ColorRepresentation }
+export interface Style { accent: THREE.ColorRepresentation; panel: THREE.ColorRepresentation; lower: THREE.ColorRepresentation; light: THREE.ColorRepresentation
+  /** Structure behind the panels, and the ribs between them. */
+  dark?: THREE.ColorRepresentation; rib?: THREE.ColorRepresentation; second?: THREE.ColorRepresentation; floor?: THREE.ColorRepresentation
+  /** Special wall panels, how the ribs stand, and what hangs from the ceiling. */
+  motif?: Motif; lean?: number; ceiling?: 'beams' | 'arches'; lamp?: 'ring' | 'bars' }
+export type Motif = 'planter' | 'glyph' | 'neon' | 'frost' | 'furnace'
 export const SHIP: Style = { accent: 0xd8662a, panel: 0xb9c0c4, lower: 0x3c454c, light: 0xd9ecff }
 
 type R = () => number
 interface WallOptions { doors?: number[]; window?: { from: number; to: number; y0: number; y1: number }; plain?: boolean }
 
+const FLOOR = new THREE.Color(0.34, 0.34, 0.34)
 const DARK = 0x23282d, BLACK = 0x0c0e10
 
 /** Builds one wall in the plane z = 0, from x = 0 to `len`, facing +z. */
@@ -32,18 +38,20 @@ export function wall(k: Kit, len: number, h: number, st: Style, r: R, o: WallOpt
 function panels(k: Kit, a: number, b: number, h: number, st: Style, r: R, plain = false) {
   const len = b - a
   if (len < 0.02) return
-  k.box('metal', (a + b) / 2, h / 2, -0.05, len, h, 0.1, { color: DARK, bevel: 0 })
+  const dark = st.dark ?? DARK, rib = st.rib ?? 0x4a535a
+  k.box('metal', (a + b) / 2, h / 2, -0.05, len, h, 0.1, { color: dark, bevel: 0 })
   if (len < 0.35) return
   const n = Math.max(1, Math.round(len / 2.1)), w = len / n, top = h - 0.62
   for (let i = 0; i < n; i++) {
     const c = a + (i + 0.5) * w, p = w - 0.05
     // kick plate and floor light
-    k.box('metal', c, 0.13, 0.05, w, 0.26, 0.14, { color: DARK, bevel: 0.02 })
+    k.box('metal', c, 0.13, 0.05, w, 0.26, 0.14, { color: dark, bevel: 0.02 })
     k.box('glow', c, 0.285, 0.055, p - 0.3, 0.018, 0.02, { color: st.light, k: 1.3 })
     // lower bumper, middle panels, cornice
     k.box('coated', c, 0.72, 0.035, p, 0.8, 0.11, { color: st.lower, bevel: 0.03 })
     const mid = (1.18 + top) / 2, mh = top - 1.18, kind = plain ? 0 : r()
-    if (kind < 0.42) {
+    if (st.motif && !plain && r() < 0.6) MOTIFS[st.motif](k, c, p, 1.18, top, st, r)
+    else if (kind < 0.42) {
       k.box('coated', c, mid, 0.02, p, mh, 0.08, { color: st.panel, bevel: 0.025 })
       for (const [x, y] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) k.cyl('steel', c + x * (p / 2 - 0.09), mid + y * (mh / 2 - 0.09), 0.062, 0.022, 0.014, { rx: Math.PI / 2, seg: 6 })
     } else if (kind < 0.7) { // split panel with an accent line
@@ -66,15 +74,76 @@ function panels(k: Kit, a: number, b: number, h: number, st: Style, r: R, plain 
       }
     }
     // cove light under the cornice
-    k.box('metal', c, h - 0.2, 0.12, w, 0.4, 0.34, { color: DARK, bevel: 0.05 })
+    k.box('metal', c, h - 0.2, 0.12, w, 0.4, 0.34, { color: dark, bevel: 0.05 })
     k.box('glow', c, h - 0.415, 0.2, p - 0.12, 0.022, 0.09, { color: st.light, k: 3.6 })
   }
   // ribs
   for (let i = 0; i <= n; i += 2) {
     const c = Math.min(b - 0.09, Math.max(a + 0.09, a + i * w))
-    k.box('metal', c, h / 2, 0.11, 0.18, h, 0.24, { color: 0x4a535a, bevel: 0.045 })
-    k.box('metal', c, h - 0.42, 0.26, 0.16, 0.34, 0.26, { color: 0x4a535a, bevel: 0.04, rx: -0.75 })
+    const lean = st.lean && i && i < n ? (r() - 0.5) * 2 * st.lean : 0
+    k.box('metal', c, h / 2, 0.11, 0.18, h, 0.24, { color: rib, bevel: 0.045, rz: lean })
+    k.box('metal', c - Math.sin(lean) * h * 0.4, h - 0.42, 0.26, 0.16, 0.34, 0.26, { color: rib, bevel: 0.04, rx: -0.75 })
     k.box('coated', c, 1.0, 0.235, 0.1, 0.34, 0.012, { color: st.accent, bevel: 0 })
+  }
+}
+
+type MotifFn = (k: Kit, c: number, w: number, y0: number, y1: number, st: Style, r: R) => void
+/** One special panel between the bumper and the cornice, `w` wide around `c`. */
+const MOTIFS: Record<Motif, MotifFn> = {
+  // plants on a shelf below a grow light
+  planter(k, c, w, y0, y1, st, r) {
+    k.box('coated', c, (y0 + y1) / 2, 0, w, y1 - y0, 0.04, { color: 0x24382c, bevel: 0.02 })
+    for (let y = y0 + 0.12; y < y1 - 0.7; y += 1.05) {
+      k.box('coated', c, y, 0.14, w * 0.92, 0.16, 0.26, { color: st.panel, bevel: 0.03 })
+      k.box('glow', c, y + 0.92, 0.16, w * 0.8, 0.02, 0.05, { color: st.second, k: 2.2 })
+      foliage(k, c, y + 0.08, 0.15, w * 0.42, 0.06, 0.34 + r() * 0.3, 16, r)
+    }
+  },
+  // courses of stone with a line of old signs
+  glyph(k, c, w, y0, y1, st, r) {
+    const rows = Math.max(2, Math.round((y1 - y0) / 0.62)), rh = (y1 - y0) / rows
+    for (let j = 0; j < rows; j++) {
+      const cut = (j % 2 ? 0.3 : 0.62) + r() * 0.1
+      for (const [a, b] of [[0, cut], [cut, 1]]) k.box('coated', c - w / 2 + ((a + b) / 2) * w, y0 + (j + 0.5) * rh, 0.0 + r() * 0.05, (b - a) * w - 0.02, rh - 0.02, 0.1, { color: st.panel, k: 0.75 + r() * 0.4, bevel: 0.03 })
+    }
+    const x = c + (r() - 0.5) * w * 0.4
+    for (let y = y0 + 0.25; y < y1 - 0.2; y += 0.36) for (let j = 0; j < 3; j++) {
+      const up = r() < 0.5
+      k.box('glow', x + (r() - 0.5) * 0.2, y + (r() - 0.5) * 0.2, 0.105, up ? 0.02 : 0.08 + r() * 0.14, up ? 0.08 + r() * 0.14 : 0.02, 0.012, { color: st.second, k: 2.4 })
+    }
+  },
+  // light tubes at odd angles
+  neon(k, c, w, y0, y1, st, r) {
+    const h = y1 - y0
+    k.box('coated', c, (y0 + y1) / 2, 0.01, w, h, 0.06, { color: st.lower, bevel: 0.02 })
+    for (let j = 0; j < 3; j++) {
+      const l = 0.5 + r() * Math.min(1.1, w * 0.5), x = c + (r() - 0.5) * (w - l), y = y0 + 0.3 + r() * (h - 0.6), rz = [0.6, -0.6, Math.PI / 2, 0][Math.floor(r() * 4)]
+      k.box('metal', x, y, 0.05, l + 0.08, 0.06, 0.04, { rz, color: 0x15181b })
+      k.box('glow', x, y, 0.09, l, 0.026, 0.026, { rz, color: j % 2 ? st.second : st.accent, k: 3.2 })
+    }
+  },
+  // cold cylinders with ice below the cornice
+  frost(k, c, w, y0, y1, st, r) {
+    k.box('glow', c, (y0 + y1) / 2, -0.01, w * 0.9, y1 - y0 - 0.1, 0.02, { color: st.second, k: 0.5 })
+    for (let j = 0; j < 3; j++) k.cyl('steel', c + (j - 1) * w * 0.33, (y0 + y1) / 2, 0.02, w * 0.135, y1 - y0, { seg: 16, color: 0xdfeef6 })
+    for (let j = 0; j < 9; j++) { const l = 0.12 + r() * 0.5; k.cyl('steel', c + (r() - 0.5) * w * 0.9, y1 + 0.18 - l / 2, 0.24 + r() * 0.06, 0.002, l, { r2: 0.03 + r() * 0.02, seg: 5, color: 0xe8f7ff }) }
+  },
+  // hot metal behind a grille
+  furnace(k, c, w, y0, y1, st, r) {
+    const h = y1 - y0, tall = h * (0.45 + r() * 0.4), y = y0 + 0.15 + tall / 2
+    k.box('coated', c, (y0 + y1) / 2, 0, w, h, 0.05, { color: st.panel, k: 0.7, bevel: 0.02 })
+    k.box('glow', c, y, 0.03, w * 0.62, tall, 0.01, { color: st.second, k: 1.1 })
+    for (let j = 0; j <= 6; j++) k.box('metal', c - w * 0.33 + (j * w * 0.66) / 6, y, 0.08, 0.07, tall + 0.1, 0.07, { color: 0x1d1a18, bevel: 0.015 })
+    for (const s of [-1, 1]) k.box('metal', c, y + (s * tall) / 2, 0.08, w * 0.74, 0.1, 0.1, { color: 0x3a302a, bevel: 0.02 })
+  },
+}
+
+/** Leaves that bend outward from a bed around x, y, z. */
+export function foliage(k: Kit, x: number, y: number, z: number, rx: number, rz: number, tall: number, n: number, r: R) {
+  for (let i = 0; i < n; i++) {
+    const l = tall * (0.5 + r() * 0.6), g = new THREE.ConeGeometry(0.05 + r() * 0.05, l, 4)
+    g.scale(1, 1, 0.22).translate(0, l / 2, 0)
+    k.add('coated', g, x + (r() - 0.5) * 2 * rx, y, z + (r() - 0.5) * 2 * rz, { rx: r() * 0.7, rz: (r() - 0.5) * 1.5, color: [0x3f9a4a, 0x2c7a3f, 0x6fb84e, 0x2f8f6a][Math.floor(r() * 4)] })
   }
 }
 
@@ -120,26 +189,41 @@ export function shell(cell: Cell, mats: Materials, o: ShellOptions) {
     g.rotation.y = Math.PI
     cell.group.add(g)
   }
-  cell.floors.push(deck(mats, cell.group, w, 0, d))
+  cell.floors.push(deck(mats, cell.group, w, 0, d, style.floor))
 
   const gap = DOOR.w / 2
   for (const [v, open] of [[0, o.door !== false], [d, !!o.backDoor]] as const) {
     if (open) { cell.wall(-w / 2, v - 0.15, -gap, v + 0.15); cell.wall(gap, v - 0.15, w / 2, v + 0.15) } else cell.wall(-w / 2, v - 0.15, w / 2, v + 0.15)
   }
+  cell.roof = h - 0.5
   cell.wall(-w / 2 - 0.1, 0, -w / 2 + 0.25, d)
   cell.wall(w / 2 - 0.25, 0, w / 2 + 0.1, d)
 
   const lanes = o.lanes ?? (w > 18 ? [-w / 4, w / 4] : [0])
   for (const z of lampSteps(d)) for (const x of lanes) {
-    lampPanel(cell, mats, x, h - 0.24, z, o.lampColor ?? style.light)
+    lampPanel(cell, mats, x, h - 0.24, z, o.lampColor ?? style.light, style.lamp)
     cell.lamp(x, h - 0.4, z, o.lampColor ?? style.light, o.lampPower ?? 60, h + 9, true)
   }
 }
 
 export const lampSteps = (d: number) => { const n = Math.max(1, Math.round(d / 6)); return Array.from({ length: n }, (_, i) => ((i + 0.5) * d) / n) }
 
-function lampPanel(cell: Cell, mats: Materials, x: number, y: number, z: number, color: THREE.ColorRepresentation) {
+function lampPanel(cell: Cell, mats: Materials, x: number, y: number, z: number, color: THREE.ColorRepresentation, kind?: Style['lamp']) {
   const k = new Kit()
+  if (kind === 'ring') {
+    k.add('metal', new THREE.TorusGeometry(0.95, 0.09, 10, 48), x, y, z, { rx: Math.PI / 2, color: 0x3a4249 })
+    k.add('glow', new THREE.TorusGeometry(0.95, 0.045, 8, 48), x, y - 0.075, z, { rx: Math.PI / 2, color, k: 6 })
+    k.build(mats, cell.group, false)
+    return
+  }
+  if (kind === 'bars') {
+    for (const [dx, dz, ry, l] of [[-0.3, -0.3, 0.5, 1.9], [0.45, 0.15, -0.85, 1.5], [-0.2, 0.55, 0.12, 1.2]]) {
+      k.box('metal', x + dx, y + 0.02, z + dz, l + 0.1, 0.1, 0.16, { ry, color: 0x22272c, bevel: 0.02 })
+      k.box('glow', x + dx, y - 0.04, z + dz, l, 0.03, 0.07, { ry, color, k: 8 })
+    }
+    k.build(mats, cell.group, false)
+    return
+  }
   k.box('metal', x, y, z, 1.9, 0.16, 0.7, { color: 0x3a4249, bevel: 0.04 })
   for (const s of [-1, 1]) k.box('glow', x, y - 0.085, z + s * 0.16, 1.66, 0.02, 0.2, { color, k: 7 })
   k.build(mats, cell.group, false)
@@ -153,6 +237,17 @@ export function ceiling(k: Kit, w: number, v0: number, v1: number, h: number, st
     for (let j = 0; j < cols; j++) k.box('coated', -w / 2 + 0.4 + (j + 0.5) * cw, h - 0.03, z, cw - 0.08, 0.07, step - 0.3, { color: st.lower, k: 0.8 + r() * 0.3, bevel: 0.02 })
     k.box('metal', 0, h - 0.13, v0 + i * step, w, 0.26, 0.2, { color: 0x3a4249, bevel: 0.05 })
   }
+  if (st.ceiling === 'beams') { // crooked timbers of steel
+    for (let i = 0; i < n * 0.7; i++) {
+      const z = v0 + 1 + r() * (d - 2), a = 0.25 + r() * 0.5, room = Math.min(w, (Math.min(z - v0, v1 - z) * 2) / Math.sin(a))
+      k.box('metal', 0, h - 0.38 - r() * 0.12, z, Math.max(1, Math.min(room, w / Math.cos(a)) - 0.4), 0.22, 0.24, { ry: r() < 0.5 ? a : -a, color: st.rib, bevel: 0.05 })
+    }
+  } else if (st.ceiling === 'arches') {
+    for (let i = 0; i < n; i++) for (const s of [-1, 1]) {
+      const z = v0 + (i + 0.5) * step, l = 1.1 + r() * 0.9
+      k.box('metal', s * (w / 2 - l * 0.35), h - l * 0.35, z, 0.26, l, 0.34, { rz: -s * Math.PI / 4, color: st.rib, bevel: 0.07 })
+    }
+  }
   // long pipes and a cable tray, away from the lamps in the middle
   const x = w / 2 - 0.75
   for (const s of [-1, 1]) {
@@ -163,12 +258,12 @@ export function ceiling(k: Kit, w: number, v0: number, v1: number, h: number, st
   }
 }
 
-export function deck(mats: Materials, group: THREE.Object3D, w: number, v0: number, v1: number) {
+export function deck(mats: Materials, group: THREE.Object3D, w: number, v0: number, v1: number, tint: THREE.ColorRepresentation = FLOOR) {
   const g = new THREE.PlaneGeometry(w, v1 - v0)
   g.rotateX(-Math.PI / 2)
   g.translate(0, 0, (v0 + v1) / 2)
-  const p = g.attributes.position, uv = g.attributes.uv, c = new Float32Array(p.count * 3).fill(0.34)
-  for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) * 0.5, p.getZ(i) * 0.5)
+  const p = g.attributes.position, uv = g.attributes.uv, c = new Float32Array(p.count * 3), col = new THREE.Color(tint)
+  for (let i = 0; i < p.count; i++) { uv.setXY(i, p.getX(i) * 0.5, p.getZ(i) * 0.5); col.toArray(c, i * 3) }
   g.setAttribute('color', new THREE.BufferAttribute(c, 3))
   const m = new THREE.Mesh(g, mats.floor)
   m.receiveShadow = true

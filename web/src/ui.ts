@@ -1,6 +1,7 @@
 import type { Card } from './describe'
 import type { ShipPlan } from './plan/ship'
-import { CORRIDOR_W, LIFT, POWER, TIERS, WALL } from './plan/ship'
+import { along, outline } from './plan/path'
+import { CORRIDOR_W, type Frame, LIFT, place, POWER, POWER_FRAME, TIERS, WALL } from './plan/ship'
 
 type Child = Node | string | null | false | undefined
 /** Builds an element. Text always goes in as text, never as HTML. */
@@ -38,10 +39,12 @@ export class UI {
   private dot = h('div', { className: 'dot' })
   private aimTitle = h('b'); private aimSub = h('span'); private aimKey = h('span')
   private aim = h('div', { className: 'aim', hidden: true }, this.aimTitle, h('div', {}, this.aimSub), h('div', {}, h('kbd', {}, 'E'), this.aimKey))
+  private hintKey = h('kbd'); private hintText = h('span')
+  private hint = h('div', { className: 'hint', hidden: true }, this.hintKey, this.hintText)
   private card = h('aside', { className: 'card', hidden: true })
   private toasts = h('div', { className: 'toasts', role: 'status' })
-  private hud = h('div', { hidden: true }, h('div', { className: 'place' }, this.title, this.sub), this.dot, this.aim, this.card,
-    h('div', { className: 'keys' }, h('span', {}, h('kbd', {}, 'M'), 'Map'), h('span', {}, h('kbd', {}, 'Shift'), 'Run'), h('span', {}, h('kbd', {}, 'Esc'), 'Menu')))
+  private hud = h('div', { hidden: true }, h('div', { className: 'place' }, this.title, this.sub), this.dot, this.aim, this.hint, this.card,
+    h('div', { className: 'keys' }, h('span', {}, h('kbd', {}, 'M'), 'Map'), h('span', {}, h('kbd', {}, 'Space'), 'Jump'), h('span', {}, h('kbd', {}, 'C'), 'Creep'), h('span', {}, h('kbd', {}, 'Shift'), 'Run'), h('span', {}, h('kbd', {}, 'Esc'), 'Menu')))
   private go = h('button', { className: 'go', disabled: true, onclick: () => this.on.play() }, 'Reading the cluster…')
   private intro = h('p', {}, 'This ship is your Kubernetes cluster. Every room is a namespace and every engine is a pod.')
   private sheet: HTMLElement
@@ -56,7 +59,7 @@ export class UI {
     const key = (k: string, what: string) => [h('span', {}, ...k.split(' ').map(x => h('kbd', {}, x))), h('span', {}, what)]
     this.sheet = h('section', { className: 'sheet' }, h('div', {},
       h('h1', {}, 'k83Ds'), this.intro, this.go,
-      h('div', { className: 'controls' }, ...key('W A S D', 'Walk'), ...key('Mouse', 'Look around'), ...key('E', 'Inspect, use the lift'), ...key('M', 'Map and fast travel'), ...key('Shift', 'Run')),
+      h('div', { className: 'controls' }, ...key('W A S D', 'Walk'), ...key('Mouse', 'Look around'), ...key('Space', 'Jump'), ...key('C', 'Hold to creep'), ...key('E', 'Inspect, use the lift'), ...key('M', 'Map and fast travel'), ...key('Shift', 'Run')),
       h('div', { className: 'opts' }, h('label', { htmlFor: 'quality' }, 'Graphics'), quality, h('label', { htmlFor: 'volume' }, 'Volume'), volume, h('label', { htmlFor: 'sens' }, 'Mouse speed'), sens)))
     root.append(this.hud, this.offline, this.toasts, this.sheet, this.map, this.fade)
   }
@@ -76,6 +79,10 @@ export class UI {
     this.aimTitle.textContent = a.title
     this.aimSub.textContent = a.sub
     this.aimKey.textContent = a.action
+  }
+  setHint(a: { key: string; text: string } | null) {
+    this.hint.hidden = !a
+    if (a) { this.hintKey.textContent = a.key; this.hintText.textContent = a.text }
   }
   setCard(c: Card | null) {
     this.card.hidden = !c
@@ -103,36 +110,45 @@ export class UI {
   get mapOpen() { return !this.map.hidden }
   closeMap() { this.map.hidden = true }
   /** The deck plan, drawn from the same numbers as the ship itself. */
-  openMap(plan: ShipPlan, rooms: MapRoom[], me: { x: number; z: number; yaw: number; lower: boolean }) {
-    const info = new Map(rooms.map(r => [r.id, r])), X = (z: number) => z + 18, HALF = 63 // ship z runs to the right
-    const depth = Math.max(16, ...plan.rooms.map(r => TIERS[r.tier].d), plan.powerDepth) + 4, W = plan.length + 20
-    const room = (id: string, x: number, y: number, w: number, d: number) => {
+  openMap(plan: ShipPlan, rooms: MapRoom[], me: { x: number; z: number; yaw: number; lower: boolean; here: string }) {
+    // The bow points to the right: ship z runs to the right and ship x runs up, so left and right on the
+    // plan are left and right on the ship. Rooms keep their true place and angle, but every name is written level and sized to fit, whichever way its room is turned.
+    const info = new Map(rooms.map(r => [r.id, r])), HALF = 63, seen: { x: number; y: number }[] = []
+    const poly = (pts: { x: number; z: number }[]) => { for (const p of pts) seen.push({ x: p.z, y: -p.x }); return pts.map(p => `${p.z.toFixed(2)},${(-p.x).toFixed(2)}`).join(' ') }
+    const corridor = plan.path.map((_, i) => outline(plan.path, i, CORRIDOR_W / 2).map(([x, z]) => ({ x, z })))
+    const room = (id: string, f: Frame, w: number, depth: number) => {
       const r = info.get(id)
       if (!r) return null
-      const lines = split(r.name, Math.floor((w - 1.6) / 0.8)), size = Math.min(2, (w - 1.6) / Math.max(4, Math.max(...lines.map(l => l.length)) * 0.5)), below = y + 2.3 + (lines.length - 1) * size * 1.1
+      // Beyond this depth a room is drawn cut off, so that one huge namespace does not shrink the plan.
+      const d = Math.min(depth, HALF), mid = place(f, 0, d / 2), fit = Math.min(w, d) * 0.94, lines = split(r.name, 11)
+      const size = Math.min(3.2, Math.max(2.1, fit * 0.16), fit / Math.max(4, Math.max(...lines.map(l => l.length)) * 0.52)), small = Math.min(size * 0.62, fit / (r.note.length * 0.47)), top = -mid.x - ((lines.length - 1) * size * 1.1 + small * 1.5) / 2
       const go = () => this.on.travel(id)
-      const g = svg('g', { class: 'r', tabindex: 0, role: 'button', 'aria-label': `Go to ${r.name}, ${r.note}`, style: `--c:${r.color}` },
-        svg('rect', { x, y, width: w, height: d, rx: 0.5 }), ...lines.map((l, i) => svg('text', { class: 'n', x: x + 0.9, y: y + 2.3 + i * size * 1.1, 'font-size': size }, l)), svg('text', { class: 's', x: x + 0.9, y: below + 1.9, 'font-size': 1.25 }, r.note))
+      const g = svg('g', { class: id === me.here ? 'r here' : 'r', tabindex: 0, role: 'button', 'aria-label': `Go to ${r.name}, ${r.note}`, style: `--c:${r.color}` },
+        svg('polygon', { points: poly([place(f, -w / 2, 0), place(f, w / 2, 0), place(f, w / 2, d), place(f, -w / 2, d)]) }),
+        ...lines.map((l, i) => svg('text', { class: 'n', x: mid.z, y: top + i * size * 1.1 + size * 0.35, 'font-size': size.toFixed(2) }, l)), svg('text', { class: 's', x: mid.z, y: top + (lines.length - 1) * size * 1.1 + size * 0.35 + small * 1.6, 'font-size': small.toFixed(2) }, r.note),
+        svg('title', {}, `${r.name}: ${r.note}`))
       g.addEventListener('click', go)
       g.addEventListener('keydown', e => { if ((e as KeyboardEvent).key === 'Enter') go() })
       return g
     }
-    const c = CORRIDOR_W / 2, off = c + WALL, lx = -0.4, ly = off + 7, tall = Math.max(off + depth, ly + 26)
-    const slab = (side: number, d: number) => (side > 0 ? off : -off - d)
-    // Beyond this depth a room is drawn cut off, so that one huge namespace does not shrink the plan.
-    const cut = (d: number) => Math.min(d, HALF)
-    const at = me.lower ? { x: lx + 13, y: ly + 15 } : { x: X(me.z), y: me.x }
-    const s = svg('svg', { viewBox: `-1 ${-off - depth} ${W + 2} ${off + depth + tall + 2}`, preserveAspectRatio: 'xMidYMid meet', style: `min-width:${Math.round(W * 7)}px` },
-      svg('rect', { class: 'hall', x: X(0), y: -c, width: plan.length, height: 2 * c }),
-      room('bridge', 1.7, -9, 16, 18), room('power', X(POWER.z0), slab(-1, cut(plan.powerDepth)), POWER.w, cut(plan.powerDepth)),
-      svg('rect', { class: 'hall', x: X(LIFT.z) - 1.6, y: off, width: 3.2, height: 3.2 }), svg('text', { class: 's', x: X(LIFT.z) - 1, y: off + 2, 'font-size': 1.1 }, 'Lift'),
-      ...plan.rooms.map(r => { const t = TIERS[r.tier]; return room(`room:${r.ns}`, X(r.z0), slab(r.side, cut(t.d)), t.w, cut(t.d)) }),
-      svg('path', { d: `M${X(LIFT.z)} ${off + 3.2} V${ly}`, stroke: '#ffffff40', 'stroke-width': 0.15, 'stroke-dasharray': '.6 .6' }),
-      room('lower', lx, ly, 26, 26),
-      svg('path', { d: 'M0 -1.5 L1 1.2 L0 .6 L-1 1.2Z', fill: '#ffb14a', transform: `translate(${at.x} ${at.y}) rotate(${me.lower ? 0 : 90 - (me.yaw * 180) / Math.PI + 180})` }))
+    const off = CORRIDOR_W / 2 + WALL, lift = { x: off, y: 0, z: LIFT.z, ry: Math.PI / 2 }
+    const halls = corridor.map(c => svg('polygon', { class: 'hall', points: poly(c) }))
+    const bars = plan.path.flatMap(c => { const o = c.obstacle; return o ? [svg('polygon', { class: 'bar', points: poly([along(c, o.at, -2.5), along(c, o.at + o.len, -2.5), along(c, o.at + o.len, 2.5), along(c, o.at, 2.5)]) }, svg('title', {}, { gap: 'A gap to jump', crawl: 'A hole to creep through', climb: 'Cargo to climb' }[o.kind]))] : [] })
+    const main = [...halls, room('bridge', { x: 0, y: 0, z: -WALL, ry: Math.PI }, 18, 16), room('power', POWER_FRAME, POWER.w, plan.powerDepth),
+      svg('polygon', { class: 'hall', points: poly([place(lift, -1.6, 0), place(lift, 1.6, 0), place(lift, 1.6, 3.2), place(lift, -1.6, 3.2)]) }), svg('text', { class: 's', x: LIFT.z, y: -off - 1.2, 'font-size': 1.1 }, 'Lift'),
+      ...plan.rooms.map(r => room(`room:${r.ns}`, r.frame, TIERS[r.tier].w, TIERS[r.tier].d)), ...bars]
+    // The lowest deck is drawn on its own, beyond everything that is in its way.
+    const lw = 26, lx = -17, under = Math.max(off + 7, ...seen.filter(p => p.x < lx + lw + 3).map(p => 4 - p.y))
+    const lower = room('lower', { x: under, y: 0, z: lx + lw / 2, ry: Math.PI / 2 }, lw, 20)
+    const xs = seen.map(p => p.x), ys = seen.map(p => p.y), x0 = Math.min(...xs) - 1, y0 = Math.min(...ys) - 1, W = Math.max(...xs) + 1 - x0, H = Math.max(...ys) + 1 - y0
+    const at = me.lower ? { x: lx + lw / 2, y: -under - 17 } : { x: me.z, y: -me.x }
+    const s = svg('svg', { viewBox: `${x0} ${y0} ${W} ${H}`, preserveAspectRatio: 'xMidYMid meet', style: `min-width:${Math.round(W * 4.8)}px;min-height:${Math.round(H * 4.8)}px` },
+      svg('path', { d: `M${LIFT.z} ${-off - 3.2} V${-under}`, stroke: '#ffffff40', 'stroke-width': 0.15, 'stroke-dasharray': '.6 .6' }), ...main, lower,
+      svg('path', { d: 'M0 -1.9 L1.3 1.5 L0 .8 L-1.3 1.5Z', class: 'me', transform: `translate(${at.x} ${at.y}) rotate(${me.lower ? 180 : -90 - (me.yaw * 180) / Math.PI})` }))
     this.map.replaceChildren(
-      h('header', {}, h('div', {}, h('h2', {}, 'Deck plan'), h('p', {}, 'Choose a room to go there.')), h('button', { className: 'plain', onclick: () => this.on.closeMap() }, 'Close map')),
+      h('header', {}, h('div', {}, h('h2', {}, 'Deck plan'), h('p', {}, 'Choose a room to go there. ', h('i', { className: 'mark' }), 'Something to jump, climb or creep through')), h('button', { className: 'plain', onclick: () => this.on.closeMap() }, 'Close map')),
       h('div', { className: 'scroll' }, s as unknown as Node))
     this.map.hidden = false
+    this.map.querySelector('.me')?.scrollIntoView({ block: 'center', inline: 'center' })
   }
 }

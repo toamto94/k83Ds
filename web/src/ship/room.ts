@@ -6,11 +6,12 @@ import { Kit } from '../gfx/kit'
 import type { Materials } from '../gfx/materials'
 import { FONT, Sign, text } from '../gfx/signs'
 import { hash, rng } from '../plan/random'
-import { capacity, CORRIDOR_W, roomFrame, slotPosition, TIERS, type RoomPlan } from '../plan/ship'
+import { capacity, columnShift, slotPosition, TIERS, WALL, type RoomPlan } from '../plan/ship'
 import { Cell, type Hum, type Target } from './cell'
 import { CORE_Y, ENGINE_R, EngineBank, haze, LOOK, MAX_RINGS, white, type EngineState } from './engine'
-import { css, HEALTH_COLOR, nodeColor, roomStyle } from './look'
+import { css, HEALTH_COLOR, nodeColor, roomStyle, VIBE } from './look'
 import { lampSteps, shell } from './shell'
+import { dress } from './vibes'
 
 const PLATE = { w: 320, h: 112, cols: 6 }
 const SERVICE = new THREE.Color(0x1effa8), STORAGE = new THREE.Color(0x8f6bff), OUTSIDE = new THREE.Color(0xffb14a)
@@ -36,21 +37,27 @@ export class Room extends Cell {
   private flow: THREE.ShaderMaterial
   private fluid: THREE.ShaderMaterial
   readonly accent: number
+  /** Height of the ceiling. It differs from room to room. */
+  readonly h: number
+  private shift: number[]
+  private decor: (dt: number, t: number) => void
 
   constructor(readonly plan: RoomPlan, private mats: Materials, pointScale: { value: number }) {
     const t = TIERS[plan.tier]
-    super(`room:${plan.ns}`, roomFrame(plan.side, plan.z0, t.w), t.w, t.d)
-    const style = roomStyle(plan.ns), r = rng(plan.ns)
+    super(`room:${plan.ns}`, plan.frame, t.w, t.d)
+    const style = roomStyle(plan.ns, plan.vibe), vibe = VIBE[plan.vibe], r = rng(plan.ns)
+    this.h = t.h + vibe.lift
+    this.shift = columnShift(plan.ns, plan.tier)
     this.accent = style.accent
     this.title = plan.ns
-    shell(this, mats, { h: t.h, style, r, window: true, lampPower: plan.gone ? 6 : 55 + t.w * 1.5 })
+    shell(this, mats, { h: this.h, style, r, window: true, lampPower: plan.gone ? 6 : (55 + t.w * 1.5) * vibe.power })
     this.flow = flowMaterial(mats.time)
     this.fluid = plasmaMaterial(mats.time)
 
     // painted parking marks, one for each place
     const k = new Kit(), n = capacity(plan.tier)
     for (let i = 0; i < n; i++) {
-      const { u, v } = slotPosition(plan.tier, i)
+      const { u, v } = this.slot(i)
       for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
         k.box('coated', u + x * 1.12, 0.004, v + z * 1.3, 0.34, 0.006, 0.05, { color: style.accent, k: 0.8, bevel: 0 })
         k.box('coated', u + x * 1.27, 0.004, v + z * 1.155, 0.05, 0.006, 0.34, { color: style.accent, k: 0.8, bevel: 0 })
@@ -58,13 +65,14 @@ export class Room extends Cell {
     }
     // conduit rails that carry each engine's feed line
     for (const u of t.cols) {
-      k.box('metal', u, t.h - 0.3, t.d / 2, 0.42, 0.14, t.d - 1, { color: 0x2a3036, bevel: 0.03 })
-      k.cyl('steel', u, t.h - 0.42, t.d / 2, 0.07, t.d - 1, { rx: Math.PI / 2, seg: 10, color: 0xb8744a })
+      k.box('metal', u, this.h - 0.3, t.d / 2, 0.42, 0.14, t.d - 1, { color: 0x2a3036, bevel: 0.03 })
+      k.cyl('steel', u, this.h - 0.42, t.d / 2, 0.07, t.d - 1, { rx: Math.PI / 2, seg: 10, color: 0xb8744a })
     }
     k.build(mats, this.group)
-    haze(this.group, mats, lampSteps(t.d).flatMap(z => (t.w > 18 ? [-t.w / 4, t.w / 4] : [0]).map(x => ({ x, y: t.h - 0.36, z, r0: 0.5, r1: 1.7, h: t.h - 0.6, color: new THREE.Color(style.light).multiplyScalar(plan.gone ? 0 : 0.045) }))))
+    this.decor = dress(this, mats, plan.vibe, style, r)
+    haze(this.group, mats, lampSteps(t.d).flatMap(z => (t.w > 18 ? [-t.w / 4, t.w / 4] : [0]).map(x => ({ x, y: this.h - 0.36, z, r0: 0.5, r1: 1.7, h: this.h - 0.6, color: new THREE.Color(style.light).multiplyScalar(plan.gone ? 0 : 0.045) }))))
 
-    this.bank = new EngineBank(this.group, mats, n, t.h - 0.45)
+    this.bank = new EngineBank(this.group, mats, n, this.h - 0.45)
     this.trouble = new Trouble(mats.time, pointScale)
     this.group.add(this.trouble.smoke, this.trouble.sparks, this.extras)
     this.pods = Array(n).fill(null)
@@ -72,6 +80,8 @@ export class Room extends Cell {
     this.baseLamps = this.lamps.length
     this.makeOutside(style.accent)
   }
+
+  private slot(i: number) { return slotPosition(this.plan.tier, i, this.shift) }
 
   private makePlates(n: number) {
     const rows = Math.ceil(n / PLATE.cols), canvas = document.createElement('canvas')
@@ -82,7 +92,7 @@ export class Room extends Cell {
     tex.anisotropy = 8
     const pos: number[] = [], uv: number[] = [], tilt = new THREE.Euler(-0.5, 0, 0), at = new THREE.Vector3()
     for (let i = 0; i < n; i++) {
-      const s = slotPosition(this.plan.tier, i), ry = facing(s.u)
+      const s = this.slot(i), ry = facing(s.u)
       const q = [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]
       for (const [x, y] of q) {
         at.set(x * 0.36, y * 0.126, 0.04).applyEuler(tilt).add(new THREE.Vector3(0, 1.06, 0.98)).applyAxisAngle(new THREE.Vector3(0, 1, 0), ry)
@@ -131,22 +141,22 @@ export class Room extends Cell {
   }
 
   private makeOutside(accent: number) {
-    const s = this.plan.side, z = this.frame.z, x = s * (CORRIDOR_W / 2 - 0.36)
-    const k = new Kit()
-    k.move(x, 2.96, z, (-s * Math.PI) / 2, () => {
-      k.box('metal', 0, 0, 0, 2.66, 0.66, 0.1, { color: 0x2a3036, bevel: 0.03 })
-      k.box('coated', 0, -0.35, 0.02, 2.66, 0.05, 0.1, { color: accent })
-    })
+    // Everything is placed from the door, like the room itself: the corridor is at negative v.
+    const v = -WALL - 0.36, k = new Kit(), { x, z, ry } = this.frame
+    this.outside.position.set(x, 0, z)
+    this.outside.rotation.y = ry
+    k.box('metal', 0, 2.96, v, 2.66, 0.66, 0.1, { color: 0x2a3036, bevel: 0.03 })
+    k.box('coated', 0, 2.61, v - 0.02, 2.66, 0.05, 0.1, { color: accent })
     k.build(this.mats, this.outside)
-    this.sign.mesh.position.set(x - s * 0.056, 2.97, z)
-    this.sign.mesh.rotation.y = (-s * Math.PI) / 2
+    this.sign.mesh.position.set(0, 2.97, v - 0.056)
+    this.sign.mesh.rotation.y = Math.PI
     this.outside.add(this.sign.mesh)
     for (const inside of [false, true]) {
       const g = white(new THREE.CapsuleGeometry(0.07, 0.16, 4, 12)), m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ toneMapped: false }))
       m.rotation.z = Math.PI / 2
       m.visible = !this.plan.gone
       if (inside) m.position.set(0, 3.1, 0.3)
-      else { m.rotation.set(Math.PI / 2, 0, 0); m.position.set(x + s * 0.1, 2.5, z + 1.55) }
+      else m.position.set(1.55, 2.5, v + 0.1)
       ;(inside ? this.group : this.outside).add(m)
       this.alarm.push(m)
     }
@@ -159,12 +169,14 @@ export class Room extends Cell {
     this.engineTargets = []
     this.staticHums = []
     this.lamps.length = this.baseLamps
+    this.posts = []
     let pods = 0
     this.broken = 0
     for (let i = 0; i < this.pods.length; i++) {
-      const id = this.pods[i], p = id ? store.data.pods.get(id) : undefined, { u, v } = slotPosition(this.plan.tier, i)
+      const id = this.pods[i], p = id ? store.data.pods.get(id) : undefined, { u, v } = this.slot(i)
       this.drawPlate(i, id, p, slots.has(i))
       if (!slots.has(i)) { next.push(null); continue }
+      this.post(u, v, 0.92)
       const load = p ? engineLoad(p) : 0, seed = ((hash(id ?? '') >>> 0) % 997) / 997
       next.push({ x: u, z: v, ry: facing(u), look: p?.health ?? 'done', rings: Math.min(MAX_RINGS, p?.containers?.length ?? 1), load, seed, node: new THREE.Color(nodeColor(p ? nodes.indexOf(p.node) : -1)), full: !!p })
       if (!p) continue
@@ -236,7 +248,7 @@ export class Room extends Cell {
       const bus = busV - i * 0.13, slots = s.pods.map(p => this.pods.indexOf(p)).filter(x => x >= 0)
       if (slots.length) strips.add([[u, v - 0.35], [u, bus]], SERVICE)
       const cols = new Map<number, number[]>()
-      for (const slot of slots) { const p = slotPosition(tier, slot); cols.set(p.u, [...(cols.get(p.u) ?? []), p.v]) }
+      for (const slot of slots) { const p = this.slot(slot); cols.set(p.u, [...(cols.get(p.u) ?? []), p.v]) }
       for (const [cu, vs] of cols) {
         const lane = cu - Math.sign(cu) * (ENGINE_R + 0.42 + i * 0.1)
         strips.add([[u, bus], [lane, bus], [lane, Math.min(...vs) - 0.5]], SERVICE)
@@ -287,7 +299,7 @@ export class Room extends Cell {
       this.extras.add(glass)
       this.extraTargets.push({ ref: `claims:${id}`, pos: this.world(u, 1.25, v), radius: 0.55 })
       for (const slot of users.get(id) ?? []) {
-        const p = slotPosition(tier, slot), lane = p.u + Math.sign(p.u) * (ENGINE_R + 0.3), bus = 1.75 + (i % 5) * 0.12
+        const p = this.slot(slot), lane = p.u + Math.sign(p.u) * (ENGINE_R + 0.3), bus = 1.75 + (i % 5) * 0.12
         strips.add([[u, v + 0.45], [u, bus], [lane, bus], [lane, p.v + 0.4], [p.u + Math.sign(p.u) * 0.9, p.v + 0.4]], STORAGE)
       }
     })
@@ -303,7 +315,7 @@ export class Room extends Cell {
   }
 
   /** The tick runs only while the room is drawn; the alarm outside runs with the corridor. */
-  override update = (dt: number, t: number) => { this.bank.update(dt, t); this.signal(t) }
+  override update = (dt: number, t: number) => { this.bank.update(dt, t); this.decor(dt, t); this.signal(t) }
   signal(t: number) {
     const c = this.alarm[0].material.color
     if (this.broken) c.setRGB(9, 0.7, 0.3).multiplyScalar(beacon(t))

@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { DOOR } from '../plan/ship'
 import { Kit } from '../gfx/kit'
 import type { Materials } from '../gfx/materials'
-import type { Box, Cell } from './cell'
+import { TALL, type Box, type Cell } from './cell'
 
 /** Two sliding leaves between two cells. */
 export class Door {
@@ -33,9 +33,7 @@ export class Door {
       this.leaves.push(g)
     }
     this.group.updateMatrixWorld(true)
-    const along = Math.abs(Math.cos(ry)) > 0.5
-    const hx = along ? DOOR.w / 2 : 0.12, hz = along ? 0.12 : DOOR.w / 2
-    this.box = { x0: pos.x - hx, x1: pos.x + hx, z0: pos.z - hz, z1: pos.z + hz }
+    this.box = { x: pos.x, z: pos.z, ry, hx: DOOR.w / 2, hz: 0.12, y0: 0, y1: TALL }
   }
 
   update(dt: number, player: THREE.Vector3) {

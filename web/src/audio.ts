@@ -3,6 +3,8 @@ import type * as THREE from 'three'
 import type { Hum } from './ship/cell'
 
 interface Voice { gain: GainNode; pan: PannerNode; src: AudioBufferSourceNode; hum: Hum | null }
+/** The quiet background of a place: two notes and a breath of air. */
+export interface Mood { notes: number[]; wave: 'sine' | 'triangle' | 'sawtooth'; air: number; level: number }
 const VOICES = 7
 
 export class Sound {
@@ -14,6 +16,8 @@ export class Sound {
   private voices: Voice[] = []
   private volume = 0.7
   private alarmAt = 0
+  private mood: Mood | null = null
+  private pad: { gain: GainNode; stop: () => void } | null = null
 
   start() {
     if (this.ctx) { void this.ctx.resume(); return }
@@ -49,6 +53,31 @@ export class Sound {
       o.start()
       l.start()
     }
+  }
+
+  /** Fades from the background of one place to that of the next. */
+  setMood(m: Mood | null) {
+    const c = this.ctx
+    if (!c || c.state !== 'running' || m === this.mood) return
+    this.mood = m
+    if (this.pad) { this.pad.gain.gain.setTargetAtTime(0, c.currentTime, 0.7); this.pad.stop(); this.pad = null }
+    if (!m) return
+    const gain = new GainNode(c, { gain: 0 }), soft = new BiquadFilterNode(c, { type: 'lowpass', frequency: 420 }), src: AudioScheduledSourceNode[] = []
+    gain.connect(this.out)
+    gain.connect(this.wet)
+    soft.connect(gain)
+    for (const [i, f] of m.notes.entries()) for (const cents of [-6, 5]) {
+      const o = new OscillatorNode(c, { type: m.wave, frequency: f, detune: cents }), g = new GainNode(c, { gain: 0.022 }), l = new OscillatorNode(c, { frequency: 0.06 + i * 0.04 + Math.random() * 0.05 }), a = new GainNode(c, { gain: 0.016 })
+      l.connect(a).connect(g.gain)
+      o.connect(g).connect(soft)
+      src.push(o, l)
+    }
+    const air = new AudioBufferSourceNode(c, { buffer: this.noise, loop: true })
+    air.connect(new BiquadFilterNode(c, { type: 'bandpass', frequency: m.air, Q: 0.7 })).connect(new GainNode(c, { gain: 0.05 })).connect(gain)
+    src.push(air)
+    for (const s of src) s.start()
+    gain.gain.setTargetAtTime(m.level, c.currentTime, 1.2)
+    this.pad = { gain, stop: () => { for (const s of src) s.stop(c.currentTime + 4); setTimeout(() => gain.disconnect(), 5000) } }
   }
 
   /** Gives the few voices to the closest machines. */
@@ -116,6 +145,10 @@ export class Sound {
     this.burst('bandpass', 1500 + Math.random() * 700, 600, 0.09, 0.09 * k, 1.4, 0.9)
     this.tone(410 + Math.random() * 160, 380, 0.16, 0.012 * k, 'triangle')
   }
+  jump() { this.burst('bandpass', 700, 1500, 0.14, 0.05, 0.8); this.tone(120, 170, 0.1, 0.05) }
+  /** `hard` is 0 to 1. */
+  land(hard: number) { this.tone(105, 38, 0.18, 0.12 + hard * 0.25); this.burst('lowpass', 900, 250, 0.16, 0.08 + hard * 0.16) }
+  fall() { this.burst('bandpass', 1600, 260, 0.9, 0.2, 0.8); this.tone(420, 90, 0.8, 0.05) }
   door(opening: boolean) {
     this.burst('bandpass', opening ? 500 : 1700, opening ? 2300 : 420, 0.42, 0.2, 0.9)
     this.tone(opening ? 62 : 84, opening ? 96 : 52, 0.4, 0.11, 'triangle')
