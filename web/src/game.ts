@@ -2,7 +2,8 @@ import * as THREE from 'three'
 import { Sound } from './audio'
 import { controlPlanePart, type Store } from './data/store'
 import { describe, label } from './describe'
-import { makeSky } from './gfx/effects'
+import { makeSky, Motes, Puff } from './gfx/effects'
+import { NEAR } from './gfx/kit'
 import { Sites } from './gfx/sites'
 import { makeEnvironment, Materials } from './gfx/materials'
 import { Pipeline, type Quality } from './gfx/pipeline'
@@ -14,9 +15,10 @@ import type { Cell, Target } from './ship/cell'
 import { Door } from './ship/door'
 import { Bridge, ControlDeck, Corridor, Lift, PowerHall } from './ship/halls'
 import { Lights } from './ship/lights'
-import { HEALTH_COLOR, VIBE } from './ship/look'
+import { HEALTH_COLOR, PLAIN, VIBE } from './ship/look'
 import { Room } from './ship/room'
 import { Run } from './run'
+import type { Surface } from './sound/synth'
 import { UI, type MapRoom, type Settings } from './ui'
 
 const GAP_X = CORRIDOR_W / 2 + WALL / 2
@@ -50,9 +52,12 @@ export class Game {
   readonly sites = new Sites(document.getElementById('sites')!)
   private clock = 0
   readonly run: Run
+  private motes: Motes
+  private puff: Puff
   /** The time that platforms go by. */
   private beat = 0
   private slow = { t: 0, n: 0 }
+  private rate = { t: 0, n: 0, worst: 0 }
   private built = ''
 
   constructor(private canvas: HTMLCanvasElement, root: HTMLElement, private store: Store, private settings: Settings) {
@@ -64,12 +69,16 @@ export class Game {
     this.scene.background = makeSky(r)
     this.scene.fog = new THREE.FogExp2(0x0b1116, 0.011)
     this.lights = new Lights(this.scene)
+    this.motes = new Motes(this.mats.time, this.pipeline.pointScale)
+    this.puff = new Puff(this.pipeline.pointScale)
+    this.motes.points.layers.set(NEAR)
+    this.scene.add(this.motes.points, this.puff.points)
     this.player = new Player(this.camera, canvas)
-    this.player.onStep = run => this.sound.step(run)
+    this.player.onStep = run => this.sound.step(run, this.surface())
     this.player.onJump = () => this.sound.jump()
-    this.player.onLand = hard => this.sound.land(hard)
+    this.player.onLand = hard => { this.sound.land(hard, this.surface()); if (hard > 0.3) this.puff.at(this.player.pos, this.player.body.feet, hard, 0xb8c0c6) }
     this.player.onFall = () => { this.sound.fall(); void this.ui.blink(() => { this.player.rescue() }) }
-    this.player.onBounce = () => this.sound.bounce()
+    this.player.onBounce = () => { this.sound.bounce(); this.puff.at(this.player.pos, this.player.body.feet, 1.3, 0xe9b8ff) }
     this.bridge = new Bridge(this.mats)
     this.lower = new ControlDeck(this.mats)
     this.lift = new Lift(this.mats)
@@ -153,7 +162,7 @@ export class Game {
     for (const d of this.doors) d.dispose()
     const door = (a: Cell, b: Cell, x: number, y: number, z: number, ry: number, accent: number) => {
       const d = new Door(this.mats, a, b, new THREE.Vector3(x, y, z), ry, accent)
-      d.onMove = o => this.sound.door(o)
+      d.onMove = o => this.sound.door(o, d.pos)
       this.scene.add(d.group)
       this.doors.push(d)
       return d
@@ -279,6 +288,7 @@ export class Game {
 
   frame(dt: number) {
     if (!this.corridor) return
+    this.showRate(dt)
     dt = Math.min(dt, 0.1)
     this.clock += dt
     this.mats.time.value = this.clock
@@ -318,7 +328,7 @@ export class Game {
     const all = [this.bridge, this.power, this.lower, this.corridor, this.lift, ...this.rooms.values()]
     for (const c of all) c.group.visible = cells.includes(c)
     this.corridor.cull(pos.x, pos.z)
-    for (const d of this.doors) d.group.visible = d.a.group.visible || d.b.group.visible
+    for (const d of this.doors) d.group.visible = d.b.group.visible || (d.a.group.visible && (d.a !== this.corridor || this.corridor.shows(d.pos.x, d.pos.z)))
     for (const c of cells) c.update(dt, this.clock)
     if (this.corridor.group.visible) for (const r of this.rooms.values()) r.signal(this.clock)
 
@@ -327,7 +337,16 @@ export class Game {
     this.lights.update(dt, this.camera.position, forward, cells.flatMap(c => c.lamps))
     this.pick(forward)
     this.hint()
+    const place = this.here instanceof Room ? VIBE[this.here.plan.vibe] : shaft ? VIBE[shaft.course.theme] : PLAIN
+    this.motes.set(place.air)
+    this.motes.update(dt)
+    this.puff.update(dt)
+    this.pipeline.setGrade(place.grade)
+    if (this.lights.shadowsDue(dt)) this.pipeline.renderer.shadowMap.needsUpdate = true
     this.sound.setMood(this.here instanceof Room ? VIBE[this.here.plan.vibe].mood : shaft ? VIBE[shaft.course.theme].mood : null)
+    this.sound.setSong(this.here instanceof Room ? this.here.plan.vibe : shaft ? shaft.course.theme : 'hangar', shaft ? 1 : 0)
+    this.sound.setSpace(shaft ? 'shaft' : this.here === this.corridor || this.here === this.lift ? 'cabin' : 'hall')
+    this.sound.motion(this.player.speed, !held && !this.player.body.grounded)
     this.sound.update(this.camera, cells.flatMap(c => c.hums))
     const using = this.sites.using, holes = this.sites.update(dt, cells.flatMap(c => c.displays), this.camera)
     // The site can vanish while somebody uses it, for example with its ingress.
@@ -382,7 +401,8 @@ export class Game {
     const changed = first || s.quality !== this.settings.quality
     this.settings = s
     localStorage.setItem('k83ds', JSON.stringify(s))
-    this.sound.setVolume(s.volume)
+    this.sound.setVolume(s.volume, s.music)
+    if (!s.fps) this.ui?.setRate(null)
     this.player.sensitivity = s.sensitivity
     if (changed) this.setQuality(s.quality === 'auto' ? 'high' : s.quality)
   }
@@ -391,6 +411,24 @@ export class Game {
     this.lights.setShadow(this.pipeline.shadowSize)
     this.slow = { t: 0, n: 0 }
   }
+  private showRate(dt: number) {
+    if (!this.settings.fps) return
+    this.rate.t += dt
+    this.rate.worst = Math.max(this.rate.worst, dt)
+    if (++this.rate.n && this.rate.t > 0.5) {
+      const { width, height } = this.canvas
+      this.ui.setRate(`${Math.round(this.rate.n / this.rate.t)} fps, slowest frame ${Math.round(this.rate.worst * 1000)} ms, ${this.pipeline.quality}, ${width} × ${height}`)
+      this.rate = { t: 0, n: 0, worst: 0 }
+    }
+  }
+  /** What the player stands on, for the sound of a step. */
+  private surface(): Surface {
+    const s = this.here === this.corridor ? this.corridor.shaftAt(this.player.pos.x, this.player.pos.z) : null, i = s?.padOf(this.player.body.on) ?? null, p = s && i !== null ? s.course.pads[i] : null
+    if (p && p.kind !== 'ledge') return p.kind === 'beat' ? 'glass' : s!.course.theme === 'garden' && p.kind === 'solid' ? 'soft' : 'hollow'
+    if (this.player.body.on) return 'hollow'
+    return this.here === this.lift ? 'soft' : this.here instanceof Room && this.here.plan.vibe === 'relic' ? 'stone' : 'deck'
+  }
+
   /** Automatic quality only ever steps down: a screen that waits for vsync cannot tell how much power is left. */
   private adapt(dt: number) {
     if (this.settings.quality !== 'auto' || !this.playing || document.hidden) return

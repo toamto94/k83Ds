@@ -25,7 +25,7 @@ If the cluster is empty, `kubectl apply -f examples/demo-workloads.yaml` adds a 
 | Click | Open the site on a big display |
 | `R` | Start a parkour course again |
 | `M` | Map and fast travel |
-| `Esc` | Menu with graphics, volume and mouse speed |
+| `Esc` | Menu with graphics, volume, music, mouse speed and a frame rate display |
 
 The ship is broken, and the way to a namespace is part of the game.
 
@@ -33,7 +33,7 @@ The ship is broken, and the way to a namespace is part of the game.
 
 **The corridor** behind them has smaller obstacles: gaps to jump, cargo to climb and a duct to creep through.
 
-![A gap in the main corridor](docs/corridor.jpg)
+![The main corridor](docs/corridor.jpg)
 
 Fast travel on the map leads around all of it.
 
@@ -97,5 +97,5 @@ cd web && npm install && npm run dev               # the game, with live reload
 
 - `server/`: Go. Informers keep a copy of the cluster, `internal/world` turns it into a small model, `internal/hub` streams changes to browsers.
 - `web/src/plan/`: the deck plan, computed from the model. `path.ts` bends the corridor and finds room for every namespace. Pure functions, covered by tests.
-- `web/src/ship/`: what stands on the decks. A new look for rooms needs an entry in `VIBES`, in `look.ts` and in `vibes.ts`. `web/src/gfx/`: materials, effects and rendering with three.js.
+- `web/src/ship/`: what stands on the decks. A new look for rooms needs an entry in `VIBES`, in `look.ts` and in `vibes.ts`. `web/src/gfx/`: materials, effects and rendering with three.js. `web/src/sound/`: how sounds are computed and how the music is written.
 - All geometry, textures and sounds are generated in code. There are no asset files apart from the font.

@@ -56,7 +56,9 @@ kbd { font: inherit; font-weight: 600; font-size: 14px; border: 1px solid #fffff
 .controls { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin-top: 34px; color: #c5d6dd; }
 .opts { display: grid; grid-template-columns: 130px 220px; gap: 12px 16px; margin-top: 28px; align-items: center; color: #c5d6dd; }
 .opts select { background: #101a20; border: 1px solid #ffffff3d; border-radius: 4px; padding: 6px 10px; }
-.opts input { accent-color: var(--go); width: 100%; }
+.opts input[type=checkbox] { width: 18px; height: 18px; margin: 0; }
+.rate { position: absolute; right: 16px; bottom: 12px; font-size: 14px; color: #d3e2e9; font-variant-numeric: tabular-nums; text-shadow: 0 0 3px #000, 0 1px 6px #000; }
+.opts input:not([type=checkbox]) { accent-color: var(--go); width: 100%; }
 
 .map { position: absolute; inset: 0; pointer-events: auto; background: #04070af0; padding: 32px; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 18px; }
 .map header { display: flex; justify-content: space-between; align-items: center; gap: 24px; }

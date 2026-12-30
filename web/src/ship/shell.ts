@@ -1,6 +1,7 @@
 // The modular building kit: walls, ceilings and decks that fit any room size.
 import * as THREE from 'three'
 import { DOOR } from '../plan/ship'
+import { NOTE_NAMES } from '../gfx/decals'
 import { Kit } from '../gfx/kit'
 import type { Materials } from '../gfx/materials'
 import type { Cell } from './cell'
@@ -54,6 +55,7 @@ function panels(k: Kit, a: number, b: number, h: number, st: Style, r: R, plain 
     else if (kind < 0.42) {
       k.box('coated', c, mid, 0.02, p, mh, 0.08, { color: st.panel, bevel: 0.025 })
       for (const [x, y] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) k.cyl('steel', c + x * (p / 2 - 0.09), mid + y * (mh / 2 - 0.09), 0.062, 0.022, 0.014, { rx: Math.PI / 2, seg: 6 })
+      paint(k, c, mid, p, mh, st)
     } else if (kind < 0.7) { // split panel with an accent line
       const cut = 1.18 + mh * 0.36
       k.box('coated', c, (1.18 + cut) / 2 - 0.02, 0.03, p, cut - 1.18 - 0.05, 0.1, { color: st.panel, bevel: 0.025 })
@@ -85,6 +87,20 @@ function panels(k: Kit, a: number, b: number, h: number, st: Style, r: R, plain 
     k.box('metal', c - Math.sin(lean) * h * 0.4, h - 0.42, 0.26, 0.16, 0.34, 0.26, { color: rib, bevel: 0.04, rx: -0.75 })
     k.box('coated', c, 1.0, 0.235, 0.1, 0.34, 0.012, { color: st.accent, bevel: 0 })
   }
+}
+
+/** Numbers and notes on some of the plain panels. What a panel shows follows from its place, not from `r`. */
+function paint(k: Kit, c: number, mid: number, w: number, h: number, st: Style) {
+  const f = Math.abs(Math.sin(c * 91.7 + w * 13.3 + h * 7.1) * 43758.5) % 1, ink = new THREE.Color(st.panel).getHSL({ h: 0, s: 0, l: 0 }).l > 0.25 ? 0x272e33 : 0xaab6c2, z = 0.0615
+  if (w < 1.2 || f > 0.62) return
+  if (f < 0.24) {
+    k.decal(`${Math.floor(f * 1000) % 10}`, c - w * 0.27, mid + h * 0.1, z, Math.min(0.8, h * 0.45), { color: st.accent })
+    k.decal(NOTE_NAMES[Math.floor(f * 700) % NOTE_NAMES.length], c + w * 0.12, mid + h * 0.24, z, 0.1, { color: ink })
+    k.decal('code', c + w * 0.08, mid + h * 0.1, z, 0.16, { color: ink })
+  } else if (f < 0.42) {
+    k.decal('warning', c + w * 0.3, mid - h * 0.26, z, 0.26, { color: st.accent })
+    k.decal(NOTE_NAMES[Math.floor(f * 900) % NOTE_NAMES.length], c - w * 0.08, mid - h * 0.32, z, 0.09, { color: ink })
+  } else k.decal(f < 0.52 ? 'arrow' : 'stripes', c, mid - h * 0.38, z, f < 0.52 ? 0.24 : 0.07, { color: st.accent })
 }
 
 type MotifFn = (k: Kit, c: number, w: number, y0: number, y1: number, st: Style, r: R) => void
@@ -143,7 +159,7 @@ export function foliage(k: Kit, x: number, y: number, z: number, rx: number, rz:
   for (let i = 0; i < n; i++) {
     const l = tall * (0.5 + r() * 0.6), g = new THREE.ConeGeometry(0.05 + r() * 0.05, l, 4)
     g.scale(1, 1, 0.22).translate(0, l / 2, 0)
-    k.add('coated', g, x + (r() - 0.5) * 2 * rx, y, z + (r() - 0.5) * 2 * rz, { rx: r() * 0.7, rz: (r() - 0.5) * 1.5, color: [0x3f9a4a, 0x2c7a3f, 0x6fb84e, 0x2f8f6a][Math.floor(r() * 4)] })
+    k.add('coated', g, x + (r() - 0.5) * 2 * rx, y, z + (r() - 0.5) * 2 * rz, { rx: r() * 0.7, rz: (r() - 0.5) * 1.5, sway: { at: 0, up: true }, color: [0x3f9a4a, 0x2c7a3f, 0x6fb84e, 0x2f8f6a][Math.floor(r() * 4)] })
   }
 }
 

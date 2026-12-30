@@ -26,7 +26,23 @@ const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math
 /** Distance to the nearest line of a grid with `k` cells, in tile units. */
 const line = (x: number, k: number) => { const f = (x * k) % 1; return Math.min(f, 1 - f) / k }
 
+/** Fine scratches along x that start and end. */
+const hair = (x: number, y: number, along: number, across: number, rare: number) => (n2(x, y, along, across) > rare ? smooth(0.5, 0.75, n(x, y, 7)) : 0)
+
 export interface Maps { map: THREE.Texture; normalMap: THREE.Texture; roughnessMap: THREE.Texture }
+
+/** Where paint flakes off, and where dirt gathers. The noise travels to the wear shader in the unused channels of the roughness map. */
+let wear: Uint8Array | null = null
+function wearNoise() {
+  if (wear) return wear
+  wear = new Uint8Array(SIZE * SIZE * 2)
+  for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) {
+    const u = x / SIZE, v = y / SIZE, i = (y * SIZE + x) * 2
+    wear[i] = 255 * (n2(u, v, 9) * 0.34 + n(u, v, 23) * 0.3 + n2(u, v, 61) * 0.22 + n(u, v, 150) * 0.14)
+    wear[i + 1] = 255 * (n(u, v, 3) * 0.45 + n2(u, v, 7) * 0.3 + n(u, v, 40, 5) * 0.25)
+  }
+  return wear
+}
 
 function bake(fn: (x: number, y: number) => Surface, bump: number, aniso: number): Maps {
   const h = new Float32Array(SIZE * SIZE)
@@ -37,6 +53,8 @@ function bake(fn: (x: number, y: number) => Surface, bump: number, aniso: number
     col.set([s.r * 255, s.g * 255, s.b * 255, 255].map(v => Math.min(255, Math.max(0, v))), i * 4)
     rough.set([255, Math.min(255, Math.max(8, s.rough * 255)), 255, 255], i * 4)
   }
+  const w = wearNoise()
+  for (let i = 0; i < SIZE * SIZE; i++) { rough[i * 4] = w[i * 2]; rough[i * 4 + 2] = w[i * 2 + 1] }
   const m = SIZE - 1
   for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) {
     const dx = (h[y * SIZE + ((x + 1) & m)] - h[y * SIZE + ((x - 1) & m)]) * bump
@@ -61,9 +79,9 @@ function bake(fn: (x: number, y: number) => Surface, bump: number, aniso: number
 export function makeTextures(aniso: number) {
   /** Coated hull panels: orange peel, stains that run down, scuffed edges. */
   const coated = bake((x, y) => {
-    const dirt = fbm(x, y, 4), run = n(x, y, 48, 3), scratch = n2(x, y, 6, 220) > 0.93 && n(x, y, 7) > 0.6 ? 1 : 0
-    const v = 0.86 + (dirt - 0.5) * 0.16 - smooth(0.62, 0.95, run) * 0.09 - scratch * 0.12
-    return { r: v, g: v, b: v * 0.99, rough: 0.42 + (dirt - 0.5) * 0.35 + scratch * 0.2 + run * 0.08, height: n2(x, y, 128) * 0.12 - scratch * 0.2 }
+    const dirt = fbm(x, y, 4), run = n(x, y, 40, 2) * n2(x, y, 5, 3), scratch = Math.max(hair(x, y, 5, 200, 0.94), hair(y, x, 4, 170, 0.955))
+    const v = 0.9 + (dirt - 0.5) * 0.1 - smooth(0.42, 0.8, run) * 0.08 - scratch * 0.07
+    return { r: v, g: v, b: v * 0.99, rough: 0.4 + (dirt - 0.5) * 0.4 - scratch * 0.1 + run * 0.1, height: n2(x, y, 170) * 0.05 + n(x, y, 60) * 0.05 - scratch * 0.12 }
   }, 1.4, aniso)
   /** Brushed bare metal. */
   const brushed = bake((x, y) => {
