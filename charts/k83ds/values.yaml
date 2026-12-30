@@ -1,0 +1,32 @@
+image:
+  repository: ghcr.io/toamto94/k83ds
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Shown on the bridge.
+clusterName: ""
+# Namespaces that get no room.
+hideNamespaces: [kube-public, kube-node-lease]
+
+service:
+  type: ClusterIP
+  port: 80
+
+# The game has no login, and everyone who can open it can read names and states
+# of your cluster objects. Put authentication in front before you expose it.
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: k83ds.example.com
+  tlsSecret: ""
+
+resources:
+  requests: {cpu: 25m, memory: 64Mi}
+  limits: {memory: 256Mi}
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

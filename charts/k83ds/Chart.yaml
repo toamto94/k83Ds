@@ -1,0 +1,7 @@
+apiVersion: v2
+name: k83ds
+description: Explore your Kubernetes cluster as a 3D space ship in the browser
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/toamto94/k83Ds

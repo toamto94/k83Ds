@@ -1,0 +1,322 @@
+import * as THREE from 'three'
+import { Sound } from './audio'
+import { controlPlanePart, type Store } from './data/store'
+import { describe, label } from './describe'
+import { makeSky } from './gfx/effects'
+import { makeEnvironment, Materials } from './gfx/materials'
+import { Pipeline, type Quality } from './gfx/pipeline'
+import { LIFT, LOWER_Y, place, POWER, ShipPlan, TIERS, WALL, CORRIDOR_W } from './plan/ship'
+import { Player } from './player'
+import type { Cell, Target } from './ship/cell'
+import { Door } from './ship/door'
+import { Bridge, ControlDeck, Corridor, Lift, PowerHall } from './ship/halls'
+import { Lights } from './ship/lights'
+import { HEALTH_COLOR, roomStyle } from './ship/look'
+import { Room } from './ship/room'
+import { UI, type MapRoom, type Settings } from './ui'
+
+const GAP_X = CORRIDOR_W / 2 + WALL / 2
+const DOWNGRADE: Record<Quality, Quality> = { high: 'medium', medium: 'low', low: 'low' }
+
+export class Game {
+  readonly scene = new THREE.Scene()
+  readonly camera = new THREE.PerspectiveCamera(68, 1, 0.06, 400)
+  readonly pipeline: Pipeline
+  readonly mats: Materials
+  readonly player: Player
+  readonly sound = new Sound()
+  readonly plan = new ShipPlan()
+  readonly ui: UI
+  private lights: Lights
+  private bridge: Bridge
+  private lower: ControlDeck
+  private lift: Lift
+  private corridor!: Corridor
+  private power!: PowerHall
+  private rooms = new Map<string, Room>()
+  private doors: Door[] = []
+  private mainDoor!: Door
+  private lowerDoor!: Door
+  private here!: Cell
+  private aim: Target | null = null
+  private open: string | null = null
+  private broken: Set<string> | null = null
+  private playing = false
+  private clock = 0
+  private slow = { t: 0, n: 0 }
+  private built = ''
+
+  constructor(private canvas: HTMLCanvasElement, root: HTMLElement, private store: Store, private settings: Settings) {
+    this.pipeline = new Pipeline(canvas, this.scene, this.camera)
+    const r = this.pipeline.renderer
+    this.mats = new Materials(Math.min(8, r.capabilities.getMaxAnisotropy()))
+    this.scene.environment = makeEnvironment(r)
+    this.scene.environmentIntensity = 0.8
+    this.scene.background = makeSky(r)
+    this.scene.fog = new THREE.FogExp2(0x0b1116, 0.011)
+    this.lights = new Lights(this.scene)
+    this.player = new Player(this.camera, canvas)
+    this.player.onStep = run => this.sound.step(run)
+    this.bridge = new Bridge(this.mats)
+    this.lower = new ControlDeck(this.mats)
+    this.lift = new Lift(this.mats)
+    this.scene.add(this.bridge.group, this.lower.group, this.lift.group)
+    this.here = this.bridge
+    this.player.pos.copy(this.bridge.world(-3.1, 0, 3.4))
+    this.player.yaw = 0.85
+    this.player.pitch = -0.04
+    this.ui = new UI(root, { play: () => this.play(), travel: id => void this.travel(id), closeMap: () => this.closeMap(), settings: s => this.apply(s) }, settings)
+    this.apply(settings, true)
+    store.onChange(() => this.sync())
+    addEventListener('resize', () => this.pipeline.resize())
+    addEventListener('keydown', e => this.key(e))
+    document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement !== canvas && this.playing && !this.ui.mapOpen) this.pause() })
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.sound.suspend(); else if (this.playing) this.sound.start() })
+  }
+
+  // ---------------------------------------------------------------- cluster
+
+  private sync() {
+    const rebuilt = this.plan.update(this.store) || !this.corridor, powerKey = this.plan.nodes.join() + this.plan.powerDepth
+    if (rebuilt || this.built !== powerKey) this.build(powerKey)
+    this.corridor.refresh(this.plan)
+    this.power.refresh(this.store, this.plan)
+    this.bridge.refresh(this.store, this.plan)
+    this.lower.refresh(this.store)
+    for (const r of this.rooms.values()) r.refresh(this.store, this.plan.nodes)
+    this.corridor.subtitle = `${this.store.data.namespaces.size} rooms`
+
+    const broken = new Set([...this.store.data.pods].filter(([, p]) => p.health === 'failing').map(([id]) => id))
+    if (this.broken) for (const id of broken) if (!this.broken.has(id)) {
+      const p = this.store.data.pods.get(id)!
+      this.ui.toast(`${p.name} in ${p.ns}: ${p.status}`)
+      this.sound.alarm()
+    }
+    // A pod that crashes in a loop runs for a moment between crashes. Remember it, so that it raises one alarm.
+    this.broken = new Set([...broken, ...[...(this.broken ?? [])].filter(id => this.store.data.pods.has(id) && (this.store.data.pods.get(id)!.restarts > 0))])
+    if (this.open) this.showCard(this.open)
+    this.ui.ready()
+  }
+
+  private build(powerKey: string) {
+    // Remember where in the room the player stands, in case the room moves.
+    const inside = this.here instanceof Room ? { ns: this.here.plan.ns, off: this.player.pos.clone().sub(this.here.world(0, 0, 0)), side: this.here.frame.ry } : null
+    for (const [ns, r] of this.rooms) {
+      const p = this.plan.rooms.find(x => x.ns === ns)
+      const key = p && `${p.side}|${p.z0}|${p.tier}|${p.gone}`
+      if (key !== r.group.userData.key) { r.dispose(); this.rooms.delete(ns) }
+    }
+    for (const p of this.plan.rooms) if (!this.rooms.has(p.ns)) {
+      const r = new Room({ ...p }, this.mats, this.pipeline.pointScale)
+      r.group.userData.key = `${p.side}|${p.z0}|${p.tier}|${p.gone}`
+      this.rooms.set(p.ns, r)
+      this.scene.add(r.group)
+    }
+    const old = this.corridor as Corridor | undefined
+    this.corridor = new Corridor(this.plan, this.mats)
+    for (const r of this.rooms.values()) this.corridor.group.add(r.outside)
+    old?.dispose()
+    this.scene.add(this.corridor.group)
+    if (this.built !== powerKey) {
+      const was = this.power as PowerHall | undefined
+      this.power = new PowerHall(this.plan, this.mats)
+      was?.dispose()
+      this.scene.add(this.power.group)
+      if (this.here === was) this.here = this.power
+      this.built = powerKey
+    }
+    if (this.here === old) this.here = this.corridor
+
+    for (const d of this.doors) d.dispose()
+    const door = (a: Cell, b: Cell, x: number, y: number, z: number, ry: number, accent: number) => {
+      const d = new Door(this.mats, a, b, new THREE.Vector3(x, y, z), ry, accent)
+      d.onMove = o => this.sound.door(o)
+      this.scene.add(d.group)
+      this.doors.push(d)
+      return d
+    }
+    this.doors = []
+    door(this.corridor, this.bridge, 0, 0, -WALL / 2, 0, 0xd8662a)
+    door(this.corridor, this.power, -GAP_X, 0, POWER.z0 + POWER.w / 2, Math.PI / 2, 0xc9a227)
+    this.mainDoor = door(this.corridor, this.lift, GAP_X, 0, LIFT.z, Math.PI / 2, 0xd8662a)
+    this.lowerDoor = door(this.lift, this.lower, CORRIDOR_W / 2 + WALL * 1.5 + LIFT.size, LOWER_Y, LIFT.z, Math.PI / 2, 0xa8443c)
+    for (const r of this.rooms.values()) door(this.corridor, r, r.plan.side * GAP_X, 0, r.plan.z0 + TIERS[r.plan.tier].w / 2, Math.PI / 2, roomStyle(r.plan.ns).accent).locked = r.plan.gone
+
+    if (inside) {
+      const r = this.rooms.get(inside.ns)
+      if (r && r.frame.ry === inside.side) { this.player.pos.copy(r.world(0, 0, 0).add(inside.off)); this.here = r }
+      else if (r) { this.player.pos.copy(r.world(0, 0, 2)); this.here = r }
+    }
+    this.scene.updateMatrixWorld(true)
+    this.lights.reset()
+  }
+
+  // ---------------------------------------------------------------- player
+
+  private play() {
+    this.sound.start()
+    this.playing = this.player.enabled = true
+    this.ui.setPlaying(true)
+    this.lock()
+  }
+  private lock() {
+    // Safari returns nothing here; other browsers may refuse shortly after Esc.
+    const p = this.canvas.requestPointerLock() as Promise<void> | undefined
+    p?.catch(() => { if (this.playing && document.pointerLockElement !== this.canvas) this.pause() })
+  }
+  private pause() { this.playing = this.player.enabled = false; this.ui.setPlaying(false); this.sound.suspend() }
+
+  private key(e: KeyboardEvent) {
+    if (!this.playing || e.repeat) return
+    if (e.code === 'KeyM' || (e.code === 'Escape' && this.ui.mapOpen)) { if (this.ui.mapOpen) this.closeMap(); else this.openMap() }
+    if (e.code === 'KeyE' && !this.ui.mapOpen) this.use()
+  }
+  private use() {
+    const ref = this.aim?.ref ?? null
+    if (ref === 'lift') { this.sound.click(); if (this.lift.at) { this.lift.call(this.lift.at === 'main' ? 'lower' : 'main'); this.sound.liftStart() } return }
+    const next = this.open && (!ref || ref === this.open) ? null : ref
+    if (next || this.open) this.sound[next ? 'open' : 'click']()
+    this.showCard(next)
+  }
+  private showCard(ref: string | null) {
+    const c = ref ? describe(this.store, ref) : null
+    this.open = c ? ref : null
+    this.ui.setCard(c)
+  }
+
+  private openMap() {
+    this.sound.click()
+    this.player.enabled = false
+    const note = (ns: string) => this.rooms.get(ns)!
+    const rooms: MapRoom[] = [
+      { id: 'bridge', name: 'Bridge', note: 'Overview', color: '#5fd6ff' },
+      { id: 'power', name: 'Power hall', note: this.power.subtitle, color: [...this.store.data.nodes.values()].every(n => n.ready) ? '#5fd6ff' : HEALTH_COLOR.failing },
+      { id: 'lower', name: 'Control plane', note: 'Lowest deck', color: this.store.cluster?.apiReady ? '#5fd6ff' : HEALTH_COLOR.failing },
+      ...this.plan.rooms.filter(r => !r.gone).map(r => ({ id: `room:${r.ns}`, name: r.ns, note: note(r.ns).subtitle, color: this.colorOf(r.ns) })),
+    ]
+    this.ui.openMap(this.plan, rooms, { x: this.player.pos.x, z: this.player.pos.z, yaw: this.player.yaw, lower: this.player.pos.y < LOWER_Y / 2 })
+    document.exitPointerLock()
+  }
+  private colorOf(ns: string) {
+    const h = [...this.store.data.pods.values()].filter(p => p.ns === ns && !controlPlanePart(p)).map(p => p.health)
+    return h.includes('failing') ? HEALTH_COLOR.failing : h.includes('degraded') ? HEALTH_COLOR.degraded : h.includes('starting') ? HEALTH_COLOR.starting : h.length ? '#5fd6ff' : '#54656e'
+  }
+  private closeMap() { this.ui.closeMap(); this.player.enabled = true; this.lock() }
+  private async travel(id: string) {
+    this.closeMap()
+    await this.ui.blink(() => this.goto(id))
+  }
+  /** Puts the player just inside the door of a cell. */
+  goto(id: string, u = 0, v = 1.5, turn = 0) {
+    const c = [this.bridge, this.power, this.lower, this.corridor, this.lift, ...this.rooms.values()].find(x => x.id === id)
+    if (!c) return
+    this.lift.jump(id === 'lower' ? 'lower' : 'main')
+    const p = place(c.frame, u, v)
+    this.player.pos.set(p.x, c.frame.y, p.z)
+    this.player.yaw = c.frame.ry + Math.PI + turn
+    this.player.pitch = 0
+    this.here = c
+    for (const d of this.doors) d.open = 0
+    this.lights.reset()
+    this.showCard(null)
+  }
+
+  // ---------------------------------------------------------------- frame
+
+  frame(dt: number) {
+    if (!this.corridor) return
+    dt = Math.min(dt, 0.1)
+    this.clock += dt
+    this.mats.time.value = this.clock
+    const { pos } = this.player
+
+    // lift
+    const inLift = this.here === this.lift, wasMoving = this.lift.moving
+    if (!inLift && !this.lift.moving && Math.hypot(pos.x - this.lift.frame.x, pos.z - LIFT.z) < 6 && pos.y > LOWER_Y / 2 && this.lift.at === 'lower') this.lift.call('main')
+    if (!inLift && !this.lift.moving && pos.y < LOWER_Y / 2 && Math.hypot(pos.x - this.lower.frame.x, pos.z - LIFT.z) < 6 && this.lift.at === 'main') this.lift.call('lower')
+    this.mainDoor.locked = this.lift.at !== 'main'
+    this.lowerDoor.locked = this.lift.at !== 'lower'
+    this.lift.step(dt, this.mainDoor.open > 0 || this.lowerDoor.open > 0)
+    if (wasMoving && !this.lift.moving && inLift) this.sound.liftStop()
+    if (inLift) pos.y = this.lift.y
+
+    for (const d of this.doors) d.update(dt, pos)
+    const cells = this.visible()
+    const walls = cells.flatMap(c => c.walls)
+    for (const d of this.doors) if (d.open < 0.75 && (inLift || Math.abs(d.pos.y - pos.y) < 2)) walls.push(d.box)
+    this.player.update(dt, walls, cells.flatMap(c => c.posts))
+    // Doorways belong to no cell, so the player stays in the last one until inside the next.
+    const now = cells.find(c => c.contains(pos.x, pos.z, -0.05) && (c === this.lift || Math.abs(c.frame.y - pos.y) < 1))
+    if (now) { this.here = now; if (now !== this.lift) pos.y = now.frame.y }
+    this.ui.setPlace(this.here.title, this.here.subtitle)
+
+    const all = [this.bridge, this.power, this.lower, this.corridor, this.lift, ...this.rooms.values()]
+    for (const c of all) c.group.visible = cells.includes(c)
+    for (const d of this.doors) d.group.visible = d.a.group.visible || d.b.group.visible
+    for (const c of cells) c.update(dt, this.clock)
+    if (this.corridor.group.visible) for (const r of this.rooms.values()) r.signal(this.clock)
+
+    this.camera.updateMatrixWorld()
+    const forward = new THREE.Vector3(0, 0, -1).transformDirection(this.camera.matrixWorld)
+    this.lights.update(dt, this.camera.position, forward, cells.flatMap(c => c.lamps))
+    this.pick(forward)
+    this.sound.update(this.camera, cells.flatMap(c => c.hums))
+    this.pipeline.render(dt, this.mats, cells.flatMap(c => c.floors), this.lift.moving && this.here === this.lift ? null : this.here.frame.y)
+    this.adapt(dt)
+  }
+
+  /** Cells that can be seen: this one, and those behind doors that are not shut. */
+  private visible(): Cell[] {
+    const out = [this.here]
+    for (let i = 0; i < out.length; i++) for (const d of this.doors) {
+      if (d.open <= 0) continue
+      const next = d.a === out[i] ? d.b : d.b === out[i] ? d.a : null
+      if (next && !out.includes(next)) out.push(next)
+    }
+    return out
+  }
+
+  private pick(forward: THREE.Vector3) {
+    let best: Target | null = null, near = Infinity
+    const to = new THREE.Vector3()
+    for (const t of this.here.targets) {
+      to.copy(t.pos).sub(this.camera.position)
+      const along = to.dot(forward), off = Math.sqrt(Math.max(0, to.lengthSq() - along * along))
+      if (along < 0.2 || off > t.radius || along - t.radius > 5.5) continue
+      if (along < near) { near = along; best = t }
+    }
+    // In the cabin the button always works, wherever the player looks.
+    this.aim = this.here === this.lift ? (this.lift.moving ? null : this.lift.targets[0]) : best
+    const l = this.aim && this.aim.ref !== this.open && label(this.store, this.aim.ref)
+    this.ui.setAim(l && this.aim ? { ...l, action: this.aim.ref === 'lift' ? (this.lift.at === 'main' ? 'Go down to the control plane' : 'Go up to the main deck') : 'Inspect' } : null)
+    if (this.open && this.aim?.ref !== this.open && !this.here.targets.some(t => t.ref === this.open && t.pos.distanceTo(this.camera.position) < t.radius + 6.5)) this.showCard(null)
+  }
+
+  // ---------------------------------------------------------------- settings
+
+  private apply(s: Settings, first = false) {
+    const changed = first || s.quality !== this.settings.quality
+    this.settings = s
+    localStorage.setItem('k83ds', JSON.stringify(s))
+    this.sound.setVolume(s.volume)
+    this.player.sensitivity = s.sensitivity
+    if (changed) this.setQuality(s.quality === 'auto' ? 'high' : s.quality)
+  }
+  setQuality(q: Quality) {
+    this.pipeline.setQuality(q, this.mats)
+    this.lights.setShadow(this.pipeline.shadowSize)
+    this.slow = { t: 0, n: 0 }
+  }
+  /** Automatic quality only ever steps down: a screen that waits for vsync cannot tell how much power is left. */
+  private adapt(dt: number) {
+    if (this.settings.quality !== 'auto' || !this.playing || document.hidden) return
+    this.slow.t += dt
+    if (++this.slow.n < 90) return
+    const mean = this.slow.t / this.slow.n
+    this.slow = { t: 0, n: 0 }
+    if (mean < 1 / 50) return
+    if (this.pipeline.fineScale > 0.8) this.pipeline.setFine(this.pipeline.fineScale - 0.15)
+    else if (this.pipeline.quality !== 'low') this.setQuality(DOWNGRADE[this.pipeline.quality])
+    else if (this.pipeline.fineScale > 0.6) this.pipeline.setFine(this.pipeline.fineScale - 0.15)
+  }
+}

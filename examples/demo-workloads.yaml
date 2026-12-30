@@ -1,0 +1,157 @@
+# Something to look at in an empty cluster: healthy, starting, broken and
+# finished pods, storage, services and an ingress.
+#   kubectl apply -f examples/demo-workloads.yaml
+#   kubectl delete -f examples/demo-workloads.yaml
+apiVersion: v1
+kind: Namespace
+metadata: {name: shop}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: data}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: lab}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: web-config, namespace: shop}
+data: {greeting: hello}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: web, namespace: shop}
+spec:
+  replicas: 4
+  selector: {matchLabels: {app: web}}
+  template:
+    metadata: {labels: {app: web}}
+    spec:
+      terminationGracePeriodSeconds: 3
+      containers:
+        - name: web
+          image: busybox:1.37
+          command: [sh, -c, "mkdir -p /www && echo ok > /www/index.html && httpd -f -p 8080 -h /www"]
+          envFrom: [{configMapRef: {name: web-config}}]
+          resources: {requests: {cpu: 50m, memory: 32Mi}}
+        - name: sidecar
+          image: busybox:1.37
+          command: [sh, -c, "while true; do sleep 5; done"]
+          resources: {requests: {cpu: 10m, memory: 8Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: web, namespace: shop}
+spec:
+  selector: {app: web}
+  ports: [{port: 80, targetPort: 8080}]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: web, namespace: shop}
+spec:
+  rules:
+    - host: shop.example.test
+      http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: web, port: {number: 80}}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: checkout, namespace: shop}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: checkout}}
+  template:
+    metadata: {labels: {app: checkout}}
+    spec:
+      terminationGracePeriodSeconds: 3
+      containers:
+        - name: checkout
+          image: busybox:1.37
+          command: [sh, -c, "echo cannot reach payment service; sleep 4; exit 1"]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: db, namespace: data}
+spec:
+  serviceName: db
+  replicas: 2
+  selector: {matchLabels: {app: db}}
+  template:
+    metadata: {labels: {app: db}}
+    spec:
+      terminationGracePeriodSeconds: 3
+      containers:
+        - name: db
+          image: busybox:1.37
+          command: [sh, -c, "while true; do date >> /data/log; sleep 10; done"]
+          volumeMounts: [{name: data, mountPath: /data}]
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: 1Gi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: db, namespace: data}
+spec:
+  clusterIP: None
+  selector: {app: db}
+  ports: [{port: 5432}]
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: backup, namespace: data}
+spec:
+  schedule: "*/2 * * * *"
+  successfulJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - {name: backup, image: "busybox:1.37", command: [sh, -c, "sleep 20"]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: too-big, namespace: lab}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: too-big}}
+  template:
+    metadata: {labels: {app: too-big}}
+    spec:
+      containers:
+        - name: too-big
+          image: busybox:1.37
+          resources: {requests: {cpu: "900"}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: not-ready, namespace: lab}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: not-ready}}
+  template:
+    metadata: {labels: {app: not-ready}}
+    spec:
+      terminationGracePeriodSeconds: 3
+      containers:
+        - name: app
+          image: busybox:1.37
+          command: [sleep, "1000000"]
+          readinessProbe: {exec: {command: ["false"]}}
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: migration, namespace: lab}
+spec:
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - {name: migration, image: "busybox:1.37", command: [sh, -c, "sleep 3"]}
