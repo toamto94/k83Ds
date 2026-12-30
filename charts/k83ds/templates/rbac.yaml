@@ -1,0 +1,43 @@
+# Read-only. Secrets and ConfigMaps are left out on purpose: the game only shows
+# their names, which it finds in the pods that use them.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "k83ds.name" . }}
+  labels: {{- include "k83ds.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Release.Namespace }}-{{ include "k83ds.name" . }}
+  labels: {{- include "k83ds.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [nodes, namespaces, pods, services, persistentvolumeclaims, events]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, replicasets, statefulsets, daemonsets]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [get, list, watch]
+  - apiGroups: [metrics.k8s.io]
+    resources: [nodes, pods]
+    verbs: [get, list]
+  - nonResourceURLs: [/readyz, /version]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Release.Namespace }}-{{ include "k83ds.name" . }}
+  labels: {{- include "k83ds.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ .Release.Namespace }}-{{ include "k83ds.name" . }}
+subjects:
+  - {kind: ServiceAccount, name: {{ include "k83ds.name" . }}, namespace: {{ .Release.Namespace }}}

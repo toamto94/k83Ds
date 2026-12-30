@@ -1,0 +1,5 @@
+The ship is ready. Open a connection to it:
+
+  kubectl --namespace {{ .Release.Namespace }} port-forward service/{{ include "k83ds.name" . }} 8083:{{ .Values.service.port }}
+
+Then open http://localhost:8083 in a desktop browser.

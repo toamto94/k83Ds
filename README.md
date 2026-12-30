@@ -1,0 +1,69 @@
+# k83Ds
+
+Your Kubernetes cluster as a space ship that you walk through in the browser. The ship is generated from the live cluster it is installed in, and it changes when the cluster does: scale a deployment and new engines rise from the deck, break one and it sputters and smokes.
+
+![A namespace with two crashing pods in front and healthy ones behind](docs/room.jpg)
+
+## Play
+
+You need a cluster, `docker`, `kind`, `helm`, `kubectl` and a desktop browser with a real graphics chip.
+
+```sh
+make kind    # builds the game and installs it into your local kind cluster
+make open    # http://localhost:8083
+```
+
+If the cluster is empty, `kubectl apply -f examples/demo-workloads.yaml` adds a few healthy, waiting and broken things to look at.
+
+| Key | |
+| --- | --- |
+| `W` `A` `S` `D`, mouse | Walk and look |
+| `Shift` | Run |
+| `E` | Inspect, use the lift |
+| `M` | Map and fast travel |
+| `Esc` | Menu with graphics, volume and mouse speed |
+
+## What is what
+
+| Kubernetes | On the ship |
+| --- | --- |
+| Cluster | The bridge, with a hologram in which pods circle their nodes |
+| Control plane | The lowest deck: the API server is the reactor, with etcd, the scheduler and the controller manager around it |
+| Node | A generator in the power hall. Its colour marks every engine it feeds |
+| Namespace | A room off the main corridor |
+| Pod | An engine. Its rings are the containers, its speed is the CPU use |
+| Missing replica | An empty engine mount |
+| Service | A console below the window, with green lines to its pods |
+| Ingress | A round hatch, with an amber line to its service |
+| Persistent volume claim | A tank next to the door, with a violet line to its pod |
+| Deployment, StatefulSet, DaemonSet, Job, CronJob | The group an engine stands in, named on its plate |
+| ConfigMap, Secret | Names on the engine's information panel |
+| Warning event | The bridge screen and the information panel |
+
+Engine colours: blue runs, amber starts, orange is not ready, red is broken, dark has finished.
+
+## Install on any cluster
+
+The chart needs an image that the cluster can pull. Pushing a tag such as `v0.1.0` publishes image and chart to the GitHub registry; make the two packages public once, and then:
+
+```sh
+helm install k83ds oci://ghcr.io/toamto94/charts/k83ds --version 0.1.0 --namespace k83ds --create-namespace
+```
+
+Or push the image to a registry of your own and set `image.repository` and `image.tag`. On managed clusters the provider hides the control plane pods; the lowest deck then shows what the API server reports about itself. With [metrics-server](https://github.com/kubernetes-sigs/metrics-server) installed, engines and generators follow real usage.
+
+The game can only read. It has no permission to read Secrets or ConfigMaps. It also has no login, so use `port-forward`, or put authentication in front of the ingress.
+
+## Develop
+
+```sh
+cd server && go run . -kubeconfig ~/.kube/config   # reads your cluster, port 8080
+cd web && npm install && npm run dev               # the game, with live reload
+```
+
+`?demo=8` at the end of the address shows an invented cluster with eight nodes instead of the real one.
+
+- `server/`: Go. Informers keep a copy of the cluster, `internal/world` turns it into a small model, `internal/hub` streams changes to browsers.
+- `web/src/plan/`: the deck plan, computed from the model. Pure functions, covered by tests.
+- `web/src/ship/`: what stands on the decks. `web/src/gfx/`: materials, effects and rendering with three.js.
+- All geometry, textures and sounds are generated in code. There are no asset files apart from the font.

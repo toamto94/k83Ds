@@ -1,0 +1,38 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: server/go.mod, cache-dependency-path: server/go.sum}
+      - run: go vet ./... && go test ./...
+        working-directory: server
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json}
+      - run: npm ci && npm test && npm run build
+        working-directory: web
+  install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: helm/kind-action@v1
+        with: {cluster_name: ci}
+      - run: helm lint charts/k83ds
+      - run: make kind CLUSTER=ci
+      - name: The game shows this cluster
+        run: |
+          kubectl --namespace k83ds port-forward service/k83ds 8083:80 &
+          sleep 3
+          curl -fsS http://localhost:8083/ | grep -q k83Ds
+          (curl -sN --max-time 5 http://localhost:8083/api/stream || true) | head -n 1 | grep -q '"kube-system"'

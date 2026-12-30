@@ -1,0 +1,32 @@
+# The kind cluster to install into. By default the first one that kind knows.
+CLUSTER ?= $(shell kind get clusters 2>/dev/null | head -n 1)
+IMAGE := ghcr.io/toamto94/k83ds
+TAG := dev-$(shell date +%s)
+
+.PHONY: help kind open uninstall test
+
+help:
+	@echo "make kind       build the game and install it into a local kind cluster (CLUSTER=name)"
+	@echo "make open       make the installed game available at http://localhost:8083"
+	@echo "make uninstall  remove the game from the cluster"
+	@echo "make test       run all tests"
+
+kind:
+	@test -n "$(CLUSTER)" || { echo "No kind cluster found. Create one with: kind create cluster"; exit 1; }
+	docker build --provenance=false -t $(IMAGE):$(TAG) .
+	kind load docker-image $(IMAGE):$(TAG) --name $(CLUSTER)
+	helm upgrade --install k83ds charts/k83ds --kube-context kind-$(CLUSTER) --namespace k83ds --create-namespace \
+	  --set image.tag=$(TAG) --set clusterName=$(CLUSTER) --wait --timeout 2m
+	@echo "Now run: make open"
+
+open:
+	@echo "Open http://localhost:8083 (stop with Ctrl+C)"
+	kubectl --context kind-$(CLUSTER) --namespace k83ds port-forward service/k83ds 8083:80
+
+uninstall:
+	helm uninstall k83ds --kube-context kind-$(CLUSTER) --namespace k83ds
+
+test:
+	cd server && go vet ./... && go test ./...
+	cd web && npm ci --no-audit --no-fund && npm test && npm run build
+	helm lint charts/k83ds
