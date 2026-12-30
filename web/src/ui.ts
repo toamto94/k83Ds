@@ -22,7 +22,7 @@ function svg(tag: string, attrs: Record<string, string | number>, ...kids: Child
   return e
 }
 
-export interface Settings { quality: 'auto' | 'low' | 'medium' | 'high'; volume: number; sensitivity: number }
+export interface Settings { quality: 'auto' | 'low' | 'medium' | 'high'; volume: number; music: number; sensitivity: number; fps: boolean }
 export interface MapRoom { id: string; name: string; note: string; color: string }
 export interface Handlers { play: () => void; travel: (id: string) => void; closeMap: () => void; closeSite: () => void; settings: (s: Settings) => void }
 
@@ -56,17 +56,18 @@ export class UI {
   private site = h('header', { className: 'site', hidden: true })
   private fade = h('div', { className: 'fade' })
 
+  private rate = h('div', { className: 'rate', hidden: true })
   constructor(root: HTMLElement, private on: Handlers, s: Settings) {
     const quality = h('select', { id: 'quality', onchange: () => push() }, ...(['auto', 'low', 'medium', 'high'] as const).map(q => h('option', { value: q, selected: q === s.quality }, { auto: 'Automatic', low: 'Low', medium: 'Medium', high: 'High' }[q])))
     const range = (id: string, value: number, min: number, max: number) => h('input', { id, type: 'range', min, max, step: 0.05, value, oninput: () => push() })
-    const volume = range('volume', s.volume, 0, 1), sens = range('sens', s.sensitivity, 0.3, 2.5)
-    const push = () => this.on.settings({ quality: quality.value as Settings['quality'], volume: +volume.value, sensitivity: +sens.value })
+    const volume = range('volume', s.volume, 0, 1), music = range('music', s.music, 0, 1), fps = h('input', { id: 'fps', type: 'checkbox', checked: s.fps, onchange: () => push() }), sens = range('sens', s.sensitivity, 0.3, 2.5)
+    const push = () => this.on.settings({ quality: quality.value as Settings['quality'], volume: +volume.value, music: +music.value, sensitivity: +sens.value, fps: fps.checked })
     const key = (k: string, what: string) => [h('span', {}, ...k.split(' ').map(x => h('kbd', {}, x))), h('span', {}, what)]
     this.sheet = h('section', { className: 'sheet' }, h('div', {},
       h('h1', {}, 'k83Ds'), this.intro, this.go,
       h('div', { className: 'controls' }, ...key('W A S D', 'Walk'), ...key('Mouse', 'Look around'), ...key('Space', 'Jump'), ...key('C', 'Hold to creep'), ...key('E', 'Inspect, use the lift'), ...key('Click', 'Open the site on a big display'), ...key('R', 'Start a parkour course again'), ...key('M', 'Map and fast travel'), ...key('Shift', 'Run')),
-      h('div', { className: 'opts' }, h('label', { htmlFor: 'quality' }, 'Graphics'), quality, h('label', { htmlFor: 'volume' }, 'Volume'), volume, h('label', { htmlFor: 'sens' }, 'Mouse speed'), sens)))
-    root.append(this.hud, this.offline, this.toasts, this.sheet, this.map, this.site, this.fade)
+      h('div', { className: 'opts' }, h('label', { htmlFor: 'quality' }, 'Graphics'), quality, h('label', { htmlFor: 'volume' }, 'Volume'), volume, h('label', { htmlFor: 'music' }, 'Music'), music, h('label', { htmlFor: 'sens' }, 'Mouse speed'), sens, h('label', { htmlFor: 'fps' }, 'Show frame rate'), fps)))
+    root.append(this.hud, this.offline, this.toasts, this.sheet, this.map, this.site, this.fade, this.rate)
   }
 
   ready() { if (this.go.disabled) { this.go.disabled = false; this.go.textContent = 'Board the ship'; this.go.focus() } }
@@ -76,6 +77,8 @@ export class UI {
     if (!on) { this.go.textContent = 'Continue'; this.intro.textContent = 'Paused. The cluster keeps running, and so does the ship.' }
   }
   setPlace(title: string, sub: string) { if (this.title.textContent !== title) this.title.textContent = title; if (this.sub.textContent !== sub) this.sub.textContent = sub }
+  /** The small line with the frame rate, or null to hide it. */
+  setRate(s: string | null) { this.rate.hidden = s === null; if (s !== null) this.rate.textContent = s }
   setOnline(on: boolean) { this.offline.hidden = on }
   setAim(a: { title: string; sub: string; color: string; action: string; click?: string } | null) {
     this.aim.hidden = !a

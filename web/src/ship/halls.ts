@@ -41,6 +41,7 @@ export class Corridor extends Cell {
       this.parts[i].add(s.group)
       this.floors.push(...s.floors)
       this.lamps.push(...s.lamps)
+      this.hums.push(...s.hums)
       this.walls.push(...s.walls)
       this.gaps.push(s.pit)
     })
@@ -208,13 +209,17 @@ export class Corridor extends Cell {
 
   /** Puts something that belongs to the corridor into the part where it stands. */
   attach(o: THREE.Object3D) {
-    const far = (c: Section) => { const { s, off } = onSection(c, o.position.x, o.position.z); return Math.hypot(s - Math.max(0, Math.min(c.len, s)), off) }
-    this.parts[this.path.reduce((best, c, i) => (far(c) < far(this.path[best]) ? i : best), 0)].add(o)
+    this.parts[this.partAt(o.position.x, o.position.z)].add(o)
   }
+  private partAt(x: number, z: number) {
+    const far = (c: Section) => { const { s, off } = onSection(c, x, z); return Math.hypot(s - Math.max(0, Math.min(c.len, s)), off) }
+    return this.path.reduce((best, c, i) => (far(c) < far(this.path[best]) ? i : best), 0)
+  }
+  /** False where the corridor is hidden, so that its doors can be left out, too. */
+  shows(x: number, z: number) { return this.parts[this.partAt(x, z)].visible }
   /** Hides the parts behind the third bend, which nobody can see from x, z. */
   cull(x: number, z: number) {
-    const near = (i: number) => { const { s, off } = onSection(this.path[i], x, z); return Math.hypot(s - Math.max(0, Math.min(this.path[i].len, s)), off) }
-    const at = this.path.reduce((best, _, i) => (near(i) < near(best) ? i : best), 0)
+    const at = this.partAt(x, z)
     for (const step of [-1, 1]) for (let i = at, bends = 0; this.path[i]; i += step) {
       this.parts[i].visible = bends < 3
       // Little can be seen through a shaft: the openings to the corridor are small.
@@ -413,7 +418,7 @@ export class PowerHall extends Cell {
       }
       const rotor = new THREE.Group()
       rk.build(mats, rotor)
-      const core = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.62, 0.62, 2.3, 28, 1, true), plasmaMaterial(mats.time), 1)
+      const core = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.62, 0.62, 2.3, 28, 1, true), plasmaMaterial(mats.time, 0.62), 1)
       core.setMatrixAt(0, new THREE.Matrix4().makeTranslation(0, 2.55, 0))
       core.setColorAt(0, tint)
       core.frustumCulled = false
@@ -533,7 +538,7 @@ export class ControlDeck extends Cell {
     k.build(mats, this.group)
 
     const core = (key: string, r: number, len: number, u: number, y: number, v: number) => {
-      const m = new THREE.InstancedMesh(new THREE.CylinderGeometry(r, r, len, 40, 1, true), plasmaMaterial(mats.time), 1)
+      const m = new THREE.InstancedMesh(new THREE.CylinderGeometry(r, r, len, 40, 1, true), plasmaMaterial(mats.time, r), 1)
       m.setMatrixAt(0, new THREE.Matrix4().makeTranslation(u, y, v))
       m.setColorAt(0, new THREE.Color(0))
       m.frustumCulled = false

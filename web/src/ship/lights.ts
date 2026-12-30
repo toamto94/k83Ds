@@ -12,6 +12,7 @@ interface Slot { light: THREE.PointLight | THREE.SpotLight; lamp: Lamp | null; l
 export class Lights {
   private slots: Slot[] = []
   private key: Slot
+  private stale = 9
   constructor(private scene: THREE.Scene) {
     scene.add(new THREE.HemisphereLight(0xbfd6e6, 0x2a2622, 0.42))
     for (let i = 0; i < POINTS; i++) {
@@ -26,7 +27,15 @@ export class Lights {
     scene.add(spot, spot.target)
     this.key = { light: spot, lamp: null, level: 0 }
   }
+  /** Shadows are drawn again 25 times a second, or at once when their lamp changes. Between that, frames get cheaper. */
+  shadowsDue(dt: number): boolean {
+    this.stale += dt
+    if (this.stale < 0.038) return false
+    this.stale = 0
+    return true
+  }
   setShadow(size: number) {
+    this.stale = 9
     const s = this.key.light as THREE.SpotLight
     s.castShadow = size > 0
     s.shadow.mapSize.set(size || 1024, size || 1024)
@@ -51,10 +60,11 @@ export class Lights {
   private run(s: Slot, want: Lamp | null, dt: number) {
     if (s.lamp !== want) {
       s.level = Math.max(0, s.level - dt * 4)
-      if (s.level === 0) s.lamp = want
+      if (s.level === 0) { s.lamp = want; if (s === this.key) this.stale = 9 }
     } else s.level = Math.min(1, s.level + dt * 4)
     const l = s.light, a = s.lamp
     if (!a) { l.intensity = 0; return }
+    if (s === this.key && l.position.distanceToSquared(a.pos) > 1e-8) this.stale = 9
     l.position.copy(a.pos)
     l.color.copy(a.color)
     l.distance = a.reach

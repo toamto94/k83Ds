@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { place, unplace, type Frame } from '../plan/ship'
 import type { Box, Solid } from '../plan/motion'
+import type { Motor } from '../sound/synth'
 import type { Display } from './display'
 
 /** Something the player can look at and read. `ref` is `kind:id` in the store. */
@@ -12,7 +13,7 @@ export interface Target {
 export interface Lamp { pos: THREE.Vector3; color: THREE.Color; power: number; reach: number; key?: boolean; flicker?: () => number }
 export const TALL = 99
 /** A looping sound in the world, chosen by distance. */
-export interface Hum { pos: THREE.Vector3; kind: 'engine' | 'broken' | 'generator' | 'reactor'; level: () => number; pitch: () => number }
+export interface Hum { pos: THREE.Vector3; kind: Motor; level: () => number; pitch: () => number }
 
 /** One closed part of the ship. Cells behind closed doors are not drawn at all. */
 export class Cell {

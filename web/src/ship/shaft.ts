@@ -1,6 +1,7 @@
 // A torn-open shaft with a parkour course. u runs across it, v along it, like in plan/course.ts.
 import * as THREE from 'three'
-import { hazeMaterial, mistMaterial } from '../gfx/effects'
+import { type Beam, beams, hazeMaterial, mistMaterial } from '../gfx/effects'
+import { NOTE_NAMES } from '../gfx/decals'
 import { Kit } from '../gfx/kit'
 import type { Materials } from '../gfx/materials'
 import { Sign, text } from '../gfx/signs'
@@ -9,7 +10,7 @@ import type { Box, Solid } from '../plan/motion'
 import { type Section, shaftFrame } from '../plan/path'
 import { rng } from '../plan/random'
 import { CORRIDOR_H, CORRIDOR_W, type Frame, place, unplace } from '../plan/ship'
-import { type Lamp, TALL } from './cell'
+import { type Hum, type Lamp, TALL } from './cell'
 import { css, roomStyle, VIBE } from './look'
 import { deck, foliage, type Style } from './shell'
 
@@ -26,9 +27,11 @@ export class Shaft {
   readonly floors: THREE.Object3D[] = []
   readonly lamps: Lamp[] = []
   readonly walls: Solid[] = []
+  /** The motors of cranes and lifts. */
+  readonly hums: Hum[] = []
   readonly key: string
   readonly group = new THREE.Group()
-  private moving: { pad: Pad; group: THREE.Group; push: number }[] = []
+  private moving: { pad: Pad; group: THREE.Group; push: number; hum: THREE.Vector3 | null; speed: number }[] = []
   private beats: { on: THREE.Mesh[]; mat: THREE.MeshBasicMaterial }[] = []
   private beacons = new Map<number, THREE.MeshBasicMaterial>()
   /** The colour of the light at the bottom. */
@@ -78,8 +81,10 @@ export class Shaft {
     while (rows[rows.length - 1] < H - 5.5) rows.push(rows[rows.length - 1] + 4)
     rows.push(H)
     const n = Math.round(L / 4.6), cols = Array.from({ length: n + 1 }, (_, i) => (i * L) / n)
-    k.move(-W, 0, L, Math.PI / 2, () => cladding(k, cols, rows, st, r, 0.17))
-    k.move(W, 0, 0, -Math.PI / 2, () => cladding(k, cols, rows, st, r, 0.17))
+    const holes: Hole[][] = [[], []]
+    k.move(-W, 0, L, Math.PI / 2, () => cladding(k, cols, rows, st, r, 0.17, undefined, holes[0]))
+    k.move(W, 0, 0, -Math.PI / 2, () => cladding(k, cols, rows, st, r, 0.17, undefined, holes[1]))
+    this.sun(holes[0].length > holes[1].length ? -1 : 1, holes)
     const ends = [0, W - MOUTH, W + MOUTH, W * 2], mouth = (i: number, j: number) => i === 1 && j === 2
     k.move(-W, 0, 0, 0, () => cladding(k, ends, rows, st, r, 0, mouth))
     k.move(W, 0, L, Math.PI, () => cladding(k, ends, rows, st, r, 0.1, mouth))
@@ -103,13 +108,12 @@ export class Shaft {
     }
     for (let i = 0; i < 14; i++) { // torn cables
       const u = (r() < 0.5 ? -1 : 1) * (W - 0.6 - r() * 0.8), v = 1 + r() * (L - 2), l = 2 + r() * 5, sway = (r() - 0.5) * 0.8
-      k.tube('rubber', [[u, H, v], [u + sway * 0.3, H - l * 0.6, v + sway * 0.4], [u + sway, H - l, v + sway]], 0.03 + r() * 0.03, { color: 0x15181b, seg: 8 })
-      k.cyl('steel', u + sway, H - l - 0.06, v + sway, 0.02, 0.2, { seg: 5, color: 0xb8744a })
+      k.tube('rubber', [[u, H, v], [u + sway * 0.3, H - l * 0.6, v + sway * 0.4], [u + sway, H - l, v + sway]], 0.03 + r() * 0.03, { color: 0x15181b, seg: 8, sway: { at: H, up: false } })
     }
     if (this.course.theme === 'garden') for (let i = 0; i < L / 2.4; i++) { // plants took over the beams
       const s = r() < 0.5 ? -1 : 1, v = 1 + r() * (L - 2), y = rows[2 + Math.floor(r() * (rows.length - 3))] + 0.15, u = s * (W - 0.32)
       foliage(k, u, y, v, 0.12, 0.8, 0.9, 16, r)
-      for (let q = 0; q < 3; q++) { const z = v + (r() - 0.5) * 1.6, l = 1 + r() * 2.6; k.tube('coated', [[u, y, z], [u - s * 0.12, y - l * 0.5, z + (r() - 0.5) * 0.3], [u - s * 0.05, y - l, z + (r() - 0.5) * 0.5]], 0.03, { color: 0x3f7a3a, seg: 6 }) }
+      for (let q = 0; q < 3; q++) { const z = v + (r() - 0.5) * 1.6, l = 1 + r() * 2.6; k.tube('coated', [[u, y, z], [u - s * 0.12, y - l * 0.5, z + (r() - 0.5) * 0.3], [u - s * 0.05, y - l, z + (r() - 0.5) * 0.5]], 0.03, { color: 0x3f7a3a, seg: 6, sway: { at: y, up: false } }) }
     }
     // lamps: a row above, and long lights on the walls
     const over = Math.max(2, Math.round(L / 13))
@@ -126,6 +130,17 @@ export class Shaft {
       this.lamp(s * (W - 1.3), y, v, color, 30, 13)
     }
     k.build(mats, this.group)
+  }
+
+  /** The sun stands on one side and shines through the holes there. */
+  private sun(side: 1 | -1, holes: Hole[][]) {
+    const L = this.course.len, W = this.course.w / 2, list: Beam[] = [], warm = new THREE.Color(0xffdfb4)
+    for (const h of holes[side > 0 ? 1 : 0].slice(0, 5)) {
+      const v = side > 0 ? h.x : L - h.x, along = new THREE.Vector3(-side * W * 1.7, -W * 0.95, W * 0.4)
+      list.push({ from: new THREE.Vector3(side * (W - 0.1), h.y, v), along, rx: h.w * 0.36, ry: h.h * 0.36, side: new THREE.Vector3(0, 0, 1), color: warm.clone().multiplyScalar(0.2) })
+      this.lamp(side * W * 0.1, h.y - W * 0.5, v + W * 0.2, 0xffdfb4, 42, 15)
+    }
+    if (list.length) this.group.add(beams(list, this.mats.time))
   }
 
   /** What lies below: wreckage, light and mist. Nobody lands there. */
@@ -225,7 +240,7 @@ export class Shaft {
           still.box('coated', 0, -0.05, 0, p.hu * 2, 0.1, p.hv * 2, { color: 0x4d7a3c, bevel: 0.04 })
           still.box('coated', 0, -0.24, 0, p.hu * 2 - 0.08, 0.3, p.hv * 2 - 0.08, { color: st.panel, k: 0.85, bevel: 0.05 })
           for (let j = 0; j < 4; j++) foliage(still, (j < 2 ? (j ? 1 : -1) : 0) * p.hu, -0.12, (j > 1 ? (j > 2 ? 1 : -1) : 0) * p.hv, j < 2 ? 0.05 : p.hu * 0.9, j > 1 ? 0.05 : p.hv * 0.9, 0.32, 8, r)
-          for (let j = 0; j < 4; j++) { const x = (r() - 0.5) * p.hu * 1.6, z = (r() - 0.5) * p.hv * 1.6, l = 0.6 + r() * 1.5; still.tube('coated', [[x, -0.3, z], [x + (r() - 0.5) * 0.3, -0.3 - l / 2, z], [x + (r() - 0.5) * 0.5, -0.3 - l, z]], 0.025, { color: 0x4a5a34, seg: 6 }) }
+          for (let j = 0; j < 4; j++) { const x = (r() - 0.5) * p.hu * 1.6, z = (r() - 0.5) * p.hv * 1.6, l = 0.6 + r() * 1.5; still.tube('coated', [[x, -0.3, z], [x + (r() - 0.5) * 0.3, -0.3 - l / 2, z], [x + (r() - 0.5) * 0.5, -0.3 - l, z]], 0.025, { color: 0x4a5a34, seg: 6, sway: { at: -0.3, up: false } }) }
         } else if (theme === 'neon') { slab(still, 0x3a3550); edge(still, st.light, 2.6) } else { slab(still, [st.accent, st.panel, 0x7f8f98][Math.floor(r() * 3)]); stripes(still) }
         cables(still, H - p.y)
         arrow(still, Math.min(0.32, p.hu * 0.45))
@@ -260,7 +275,9 @@ export class Shaft {
     k.build(mats, g)
     g.position.set(p.u, p.y, p.v)
     this.group.add(g)
-    this.moving.push({ pad: p, group: g, push: 0 })
+    const m = { pad: p, group: g, push: 0, hum: p.kind === 'mover' ? new THREE.Vector3() : null, speed: 0 }
+    this.moving.push(m)
+    if (m.hum) this.hums.push({ pos: m.hum, kind: 'crane', level: () => 0.12 + Math.min(1, m.speed / 1.6) * 0.8, pitch: () => 0.7 + Math.min(1, m.speed / 1.6) * 0.5 })
   }
 
   private tile(still: Kit, p: Pad, arrow: (k: Kit, s: number) => void) {
@@ -292,6 +309,12 @@ export class Shaft {
       const a = padAt(m.pad, t)
       m.push = Math.max(0, m.push - (t - before) * 3)
       const squash = Math.sin(m.push * Math.PI * 3) * m.push * 0.35
+      if (m.hum) {
+        const dt = t - before, { position: q } = m.group
+        if (dt > 0) m.speed += (Math.hypot(a.u - q.x, a.y - q.y, a.v - q.z) / dt - m.speed) * Math.min(1, dt * 8)
+        const w = place(this.frame, a.u, a.v)
+        m.hum.set(w.x, a.y + 1, w.z)
+      }
       m.group.position.set(a.u, a.y, a.v)
       m.group.scale.set(1 + squash * 0.4, 1 - squash, 1 + squash * 0.4)
     }
@@ -322,14 +345,18 @@ export class Shaft {
   spot(pad: number) { const p = this.course.pads[pad]; return { ...place(this.frame, p.u, p.v), feet: p.y } }
 }
 
+/** A hole in the wall, by its middle and size in the plane of the wall. */
+interface Hole { x: number; y: number; w: number; h: number }
+
 /** Large plates on a grid of beams, in the plane z = 0 facing +z. Where one is missing, space shines in. */
-function cladding(k: Kit, xs: number[], ys: number[], st: Style, r: R, torn: number, skip: (i: number, j: number) => boolean = () => false) {
+function cladding(k: Kit, xs: number[], ys: number[], st: Style, r: R, torn: number, skip: (i: number, j: number) => boolean = () => false, holes: Hole[] = []) {
   let lastHole = -9
   for (let i = 0; i < xs.length - 1; i++) for (let j = 0; j < ys.length - 1; j++) {
     if (skip(i, j)) continue
     const x = (xs[i] + xs[i + 1]) / 2, y = (ys[j] + ys[j + 1]) / 2, w = xs[i + 1] - xs[i], h = ys[j + 1] - ys[j]
     if (j > 1 && r() < torn && i - lastHole > 1) {
       lastHole = i
+      holes.push({ x, y, w, h })
       for (let q = 0, n = 13; q < n; q++) { // bent remains around the hole
         const a = (q / n) * Math.PI * 2 + r() * 0.3, cx = Math.cos(a), cy = Math.sin(a), s = 0.7 + r() * 0.8
         k.box('coated', x + cx * (w / 2 - 0.15), y + cy * (h / 2 - 0.15), -0.12, s, s * (0.6 + r() * 0.6), 0.06, { color: r() < 0.6 ? st.panel : st.lower, k: 0.75, rz: a + (r() - 0.5), rx: (r() - 0.5) * 1.3, ry: (r() - 0.5) * 1.3, bevel: 0.01 })
@@ -338,13 +365,24 @@ function cladding(k: Kit, xs: number[], ys: number[], st: Style, r: R, torn: num
       continue
     }
     k.box('metal', x, y, -0.16, w, h, 0.1, { color: st.dark, bevel: 0 })
-    const kind = r()
-    if (kind < 0.5) { // one large plate, seldom quite straight
+    const kind = r(), mark = r()
+    if (kind < 0.3 && j > 0) { // a plate with ribs
+      const n = Math.round(h / 0.5)
+      k.box('coated', x, y, -0.03, w - 0.3, h - 0.3, 0.1, { color: j < 2 ? st.lower : st.panel, k: 0.85, bevel: 0.03 })
+      for (let q = 0; q < n; q++) k.box('coated', x, y + ((q + 0.5) / n - 0.5) * (h - 0.6), 0.05, w - 0.62, 0.16, 0.12, { color: j < 2 ? st.lower : st.panel, k: 0.75 + r() * 0.12, bevel: 0.05 })
+      for (const e of [-1, 1]) k.box('metal', x + e * (w / 2 - 0.24), y, 0.05, 0.1, h - 0.5, 0.12, { color: st.rib, bevel: 0.03 })
+    } else if (kind < 0.55) { // one large plate, seldom quite straight
       const loose = r() < 0.18 ? (r() - 0.5) * 0.16 : 0
       k.box('coated', x, y, 0, w - 0.3, h - 0.3, 0.12, { color: j < 2 ? st.lower : st.panel, k: 0.8 + r() * 0.25, bevel: 0.04, rz: loose })
       if (r() < 0.5) k.box('coated', x, y - h * 0.22, 0.07, w - 0.34, 0.12, 0.03, { color: st.accent, bevel: 0 })
+      const ink = j < 2 ? 0xb9c4ca : 0x2a3136
+      if (!loose && mark < 0.4) { // painted numbers, notes and arrows
+        k.decal(`${(i + 1) % 10}`, x - w * 0.22, y + h * 0.14, 0.063, Math.min(1.9, h * 0.42), { color: mark < 0.2 ? st.accent : ink })
+        k.decal(NOTE_NAMES[Math.floor(mark * 97) % NOTE_NAMES.length], x + w * 0.16, y + h * 0.28, 0.063, 0.22, { color: ink })
+        k.decal('code', x + w * 0.2, y + h * 0.08, 0.063, 0.4, { color: ink })
+      } else if (!loose && mark < 0.6) k.decal(mark < 0.5 ? 'arrow' : 'warning', x + w * 0.26, y - h * 0.04, 0.063, 0.8, { color: mark < 0.5 ? st.accent : ink })
     } else if (kind < 0.78) { // four small plates
-      for (const a of [-1, 1]) for (const b of [-1, 1]) if (r() < 0.9) k.box('coated', x + (a * (w - 0.3)) / 4, y + (b * (h - 0.3)) / 4, r() * 0.05, (w - 0.4) / 2, (h - 0.4) / 2, 0.1, { color: r() < 0.7 ? st.panel : st.lower, k: 0.75 + r() * 0.3, bevel: 0.03 })
+      for (const a of [-1, 1]) for (const b of [-1, 1]) if (r() < 0.9) k.box('coated', x + (a * (w - 0.3)) / 4, y + (b * (h - 0.3)) / 4, r() * 0.05, (w - 0.4) / 2, (h - 0.4) / 2, 0.1, { color: r() < 0.88 ? st.panel : st.lower, k: 0.8 + r() * 0.18, bevel: 0.03 })
     } else { // pipes behind an opening
       for (let q = 0; q < 6; q++) { const rad = 0.06 + r() * 0.14; k.cyl('steel', x + ((q + 0.5) / 6 - 0.5) * (w - 0.5), y, 0.02, rad, h, { seg: 10, color: [0x9aa3a8, 0xb8744a, 0x6d767c][Math.floor(r() * 3)] }) }
       k.box('glow', x, y - h / 2 + 0.3, 0.06, w - 0.6, 0.04, 0.05, { color: st.second ?? st.light, k: 2 })

@@ -34,12 +34,20 @@ function plinth(): Kit {
   return k
 }
 
-function body(): Kit {
+/** Two rods on opposite sides of the upper housing. */
+function rods(): THREE.BufferGeometry {
+  const k = new Kit()
+  for (const s of [-1, 1]) { k.cyl('steel', s * 0.66, 2.78, 0, 0.03, 0.42, { seg: 8 }); k.cyl('steel', s * 0.66, 3.0, 0, 0.055, 0.07, { seg: 10, color: 0xc27a4c }) }
+  k.box('steel', 0, 3.0, 0, 1.3, 0.035, 0.06, { bevel: 0 })
+  return k.geometry('steel')!
+}
+
+function body(accent: THREE.ColorRepresentation): Kit {
   const k = new Kit(), lathe = (pts: [number, number][], seg = 28) => new THREE.LatheGeometry(pts.map(p => new THREE.Vector2(...p)), seg)
   // lower and upper housings
   k.add('steel', lathe([[0, 0.26], [0.74, 0.26], [0.78, 0.32], [0.78, 0.5], [0.7, 0.56], [0.7, 0.74], [0.74, 0.78], [0.74, 0.88], [0.56, 1.02], [0.5, 1.06], [0, 1.06]]))
   k.add('steel', lathe([[0, 2.18], [0.5, 2.18], [0.56, 2.22], [0.72, 2.36], [0.72, 2.5], [0.62, 2.56], [0.62, 2.72], [0.46, 2.86], [0.24, 2.9], [0, 2.9]]))
-  k.cyl('coated', 0, 0.65, 0, 0.715, 0.15, { seg: 28, color: 0xd8662a })
+  k.cyl('coated', 0, 0.65, 0, 0.715, 0.15, { seg: 28, color: accent })
   k.cyl('coated', 0, 2.64, 0, 0.635, 0.12, { seg: 28, color: 0xc9d0d3 })
   // cooling fins and struts
   for (let i = 0; i < 16; i++) {
@@ -86,6 +94,7 @@ export class EngineBank {
   private base: THREE.InstancedMesh[] = []
   private body: THREE.InstancedMesh[] = []
   private rings: THREE.InstancedMesh
+  private rods: THREE.InstancedMesh
   private core: THREE.InstancedMesh
   private band: THREE.InstancedMesh
   private feed: THREE.InstancedMesh
@@ -96,7 +105,7 @@ export class EngineBank {
   private s = new THREE.Vector3()
   private c = new THREE.Color()
 
-  constructor(group: THREE.Object3D, mats: Materials, count: number, ceilingH: number) {
+  constructor(group: THREE.Object3D, mats: Materials, count: number, ceilingH: number, accent: THREE.ColorRepresentation) {
     this.live = Array(count).fill(null)
     const add = (g: THREE.BufferGeometry, mat: THREE.Material, n = count, shadow = true, tint = false) => {
       const i = new THREE.InstancedMesh(g, mat, n)
@@ -108,11 +117,12 @@ export class EngineBank {
       return i
     }
     const zero = new THREE.Matrix4().makeScale(0, 0, 0)
-    const p = plinth(), b = body()
+    const p = plinth(), b = body(accent)
     for (const mat of ['metal', 'steel'] as const) this.base.push(add(p.geometry(mat)!, mats[mat]))
     for (const mat of ['metal', 'steel', 'coated', 'rubber'] as const) this.body.push(add(b.geometry(mat)!, mats[mat]))
     this.rings = add(ring(), mats.steel, count * MAX_RINGS)
-    this.core = add(new THREE.CylinderGeometry(0.34, 0.34, 1.14, 20, 1, true), plasmaMaterial(mats.time), count, false, true)
+    this.rods = add(rods(), mats.steel, count * 2)
+    this.core = add(new THREE.CylinderGeometry(0.34, 0.34, 1.14, 20, 1, true), plasmaMaterial(mats.time, 0.34), count, false, true)
     const band = new THREE.CylinderGeometry(0.145, 0.145, 0.07, 16)
     white(band)
     this.band = add(band, mats.glow, count, false, true)
@@ -120,7 +130,7 @@ export class EngineBank {
     feed.cyl('steel', 0, 3.05 + feedLen / 2, 0, 0.085, feedLen, { seg: 12, color: 0x8f989d })
     for (let y = 3.3; y < ceilingH - 0.2; y += 0.6) feed.cyl('steel', 0, y, 0, 0.11, 0.05, { seg: 12 })
     this.feed = add(feed.geometry('steel')!, mats.steel)
-    for (const i of [...this.base, ...this.body, this.rings, this.core, this.band, this.feed]) for (let k = 0; k < i.count; k++) i.setMatrixAt(k, zero)
+    for (const i of [...this.base, ...this.body, this.rings, this.rods, this.core, this.band, this.feed]) for (let k = 0; k < i.count; k++) i.setMatrixAt(k, zero)
   }
 
   /** `next[i]` is null for a slot that nobody owns. `full` is false for a missing replica. */
@@ -142,6 +152,7 @@ export class EngineBank {
         m.makeScale(0, 0, 0)
         for (const x of [...this.base, ...this.body, this.core, this.band, this.feed]) x.setMatrixAt(i, m)
         for (let r = 0; r < MAX_RINGS; r++) this.rings.setMatrixAt(i * MAX_RINGS + r, m)
+        for (let r = 0; r < 2; r++) this.rods.setMatrixAt(i * 2 + r, m)
         return
       }
       const look = LOOK[e.look], ease = 1 - Math.exp(-dt * 2.5)
@@ -174,10 +185,16 @@ export class EngineBank {
         m.compose(p.set(e.x, (CORE_Y + (r - (e.rings - 1) / 2) * 0.26) * grow, e.z), q, s.setScalar(on ? grow : 0))
         this.rings.setMatrixAt(i * MAX_RINGS + r, m)
       }
+      // The rods pump with the engine: the two pairs take turns.
+      for (let r = 0; r < 2; r++) {
+        q.setFromAxisAngle(Y, e.ry + Math.PI / 4 + (r * Math.PI) / 2)
+        m.compose(p.set(e.x, (Math.sin(e.angle * 1.3 + r * Math.PI) * 0.07 + r * 0.045) * grow, e.z), q, s.setScalar(e.full ? grow : 0))
+        this.rods.setMatrixAt(i * 2 + r, m)
+      }
       this.core.setColorAt(i, this.c.copy(e.color).multiplyScalar(e.glow * flick))
       this.band.setColorAt(i, this.c.copy(e.node).multiplyScalar(e.look === 'done' ? 0.4 : 2.6))
     })
-    this.rings.instanceMatrix.needsUpdate = true
+    this.rods.instanceMatrix.needsUpdate = this.rings.instanceMatrix.needsUpdate = true
     this.core.instanceColor!.needsUpdate = this.band.instanceColor!.needsUpdate = true
     if (moving) for (const x of [...this.base, ...this.body, this.core, this.band, this.feed]) x.instanceMatrix.needsUpdate = true
   }

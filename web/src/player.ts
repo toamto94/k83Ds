@@ -60,6 +60,9 @@ export class Player {
     this.falling = false
   }
 
+  /** Metres a second, up and down included. */
+  get speed() { return Math.hypot(this.body.vx, this.body.vy, this.body.vz) }
+
   update(dt: number, w: World) {
     const k = (...c: string[]) => (this.enabled && c.some(x => this.keys.has(x)) ? 1 : 0), b = this.body, x0 = this.pos.x, z0 = this.pos.z
     const run = k('ShiftLeft', 'ShiftRight') === 1 && b.low < 0.5, carried = b.grounded ? b.on : null

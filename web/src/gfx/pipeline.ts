@@ -1,6 +1,8 @@
 import * as THREE from 'three'
 import { BloomEffect, EffectComposer, EffectPass, Pass, RenderPass, SMAAEffect, ToneMappingEffect, ToneMappingMode, VignetteEffect } from 'postprocessing'
 import { N8AOPostPass } from 'n8ao'
+import { type Grade, GradeEffect } from './grade'
+import { NEAR } from './kit'
 import type { Materials } from './materials'
 import { HoleCutter, type Hole } from './sites'
 
@@ -29,15 +31,20 @@ export class Pipeline {
   private fine = 1
   private composer!: EffectComposer
   private tap!: DepthTap
+  private grade!: GradeEffect
+  private mood: Grade | null = null
   private cutter = new HoleCutter()
   private mirrorTarget: THREE.WebGLRenderTarget | null = null
   private mirrorCam = new THREE.PerspectiveCamera()
 
   constructor(canvas: HTMLCanvasElement, private scene: THREE.Scene, private camera: THREE.PerspectiveCamera) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: true, powerPreference: 'high-performance', stencil: false, depth: false })
+    camera.layers.enable(NEAR)
     this.renderer.toneMapping = THREE.NoToneMapping
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFShadowMap
+    // Lights says when the shadows have to be drawn again.
+    this.renderer.shadowMap.autoUpdate = false
     this.renderer.info.autoReset = false
   }
 
@@ -62,7 +69,8 @@ export class Pipeline {
       this.composer.addPass(ao)
     }
     const bloom = new BloomEffect({ mipmapBlur: true, luminanceThreshold: 1, luminanceSmoothing: 0.3, intensity: 0.75, radius: 0.72 })
-    const effects = [bloom, new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }), new VignetteEffect({ darkness: 0.42, offset: 0.28 })]
+    this.grade = new GradeEffect(this.mood)
+    const effects = [bloom, new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }), this.grade, new VignetteEffect({ darkness: 0.42, offset: 0.28 })]
     this.composer.addPass(new EffectPass(this.camera, ...effects))
     if (l.smaa) this.composer.addPass(new EffectPass(this.camera, new SMAAEffect()))
     if (l.mirror) {
@@ -72,6 +80,7 @@ export class Pipeline {
     mats.mirror.mirrorOn.value = l.mirror ? 1 : 0
     this.resize()
   }
+  setGrade(g: Grade) { this.mood = g; this.grade.set(g) }
   get shadowSize() { return LEVELS[this.quality].shadow }
 
   setFine(f: number) { this.fine = f; this.resize() }
@@ -122,14 +131,12 @@ export class Pipeline {
     c.multiplyScalar(2 / c.dot(q))
     p[2] = c.x; p[6] = c.y; p[10] = c.z + 1; p[14] = c.w
 
-    const r = this.renderer, shadows = r.shadowMap.autoUpdate, seen = floors.map(f => f.visible)
+    const r = this.renderer, seen = floors.map(f => f.visible)
     floors.forEach(f => { f.visible = false })
-    r.shadowMap.autoUpdate = false
     r.setRenderTarget(this.mirrorTarget)
     r.clear()
     r.render(this.scene, m)
     r.setRenderTarget(null)
-    r.shadowMap.autoUpdate = shadows
     floors.forEach((f, i) => { f.visible = seen[i] })
   }
 }
