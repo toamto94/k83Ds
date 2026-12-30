@@ -3,6 +3,7 @@ import { Sound } from './audio'
 import { controlPlanePart, type Store } from './data/store'
 import { describe, label } from './describe'
 import { makeSky } from './gfx/effects'
+import { Sites } from './gfx/sites'
 import { makeEnvironment, Materials } from './gfx/materials'
 import { Pipeline, type Quality } from './gfx/pipeline'
 import { LIFT, LOWER_Y, place, POWER, ShipPlan, TIERS, WALL, CORRIDOR_W } from './plan/ship'
@@ -42,6 +43,7 @@ export class Game {
   private open: string | null = null
   private broken: Set<string> | null = null
   private playing = false
+  readonly sites = new Sites(document.getElementById('sites')!)
   private clock = 0
   private slow = { t: 0, n: 0 }
   private built = ''
@@ -65,12 +67,13 @@ export class Game {
     this.player.pos.copy(this.bridge.world(-3.1, 0, 3.4))
     this.player.yaw = 0.85
     this.player.pitch = -0.04
-    this.ui = new UI(root, { play: () => this.play(), travel: id => void this.travel(id), closeMap: () => this.closeMap(), settings: s => this.apply(s) }, settings)
+    this.ui = new UI(root, { play: () => this.play(), travel: id => void this.travel(id), closeMap: () => this.closeMap(), closeSite: () => this.closeSite(), settings: s => this.apply(s) }, settings)
     this.apply(settings, true)
     store.onChange(() => this.sync())
     addEventListener('resize', () => this.pipeline.resize())
     addEventListener('keydown', e => this.key(e))
-    document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement !== canvas && this.playing && !this.ui.mapOpen) this.pause() })
+    canvas.addEventListener('click', () => this.click())
+    document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement !== canvas && this.playing && !this.ui.mapOpen && !this.sites.using) this.pause() })
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.sound.suspend(); else if (this.playing) this.sound.start() })
   }
 
@@ -168,8 +171,32 @@ export class Game {
 
   private key(e: KeyboardEvent) {
     if (!this.playing || e.repeat) return
+    if (this.sites.using) { if (e.code === 'Escape') this.closeSite(); return }
     if (e.code === 'KeyM' || (e.code === 'Escape' && this.ui.mapOpen)) { if (this.ui.mapOpen) this.closeMap(); else this.openMap() }
     if (e.code === 'KeyE' && !this.ui.mapOpen) this.use()
+  }
+  /** A click on a big display opens its site: in the game where that works, otherwise in a new tab. */
+  private click() {
+    const g = this.playing && document.pointerLockElement === this.canvas && this.aimedIngress()
+    if (!g || !g.url) return
+    this.sound.click()
+    const id = this.aim!.ref.slice(this.aim!.ref.indexOf(':') + 1)
+    if (!this.sites.live(id)) { window.open(g.url, '_blank', 'noopener,noreferrer'); return }
+    this.showCard(null)
+    this.player.enabled = false
+    this.sites.use(id)
+    this.ui.setSite({ name: g.name, url: g.url })
+    document.exitPointerLock()
+  }
+  private closeSite() {
+    this.sites.use(null)
+    this.ui.setSite(null)
+    this.player.enabled = true
+    this.lock()
+  }
+  private aimedIngress() {
+    const ref = this.aim?.ref ?? ''
+    return ref.startsWith('ingresses:') ? this.store.data.ingresses.get(ref.slice(10)) : undefined
   }
   private use() {
     const ref = this.aim?.ref ?? null
@@ -261,7 +288,10 @@ export class Game {
     this.lights.update(dt, this.camera.position, forward, cells.flatMap(c => c.lamps))
     this.pick(forward)
     this.sound.update(this.camera, cells.flatMap(c => c.hums))
-    this.pipeline.render(dt, this.mats, cells.flatMap(c => c.floors), this.lift.moving && this.here === this.lift ? null : this.here.frame.y)
+    const using = this.sites.using, holes = this.sites.update(dt, cells.flatMap(c => c.displays), this.camera)
+    // The site can vanish while somebody uses it, for example with its ingress.
+    if (using && !this.sites.using) { this.ui.setSite(null); this.pause() }
+    this.pipeline.render(dt, this.mats, cells.flatMap(c => c.floors), this.lift.moving && this.here === this.lift ? null : this.here.frame.y, holes)
     this.adapt(dt)
   }
 
@@ -280,6 +310,11 @@ export class Game {
     let best: Target | null = null, near = Infinity
     const to = new THREE.Vector3()
     for (const t of this.here.targets) {
+      if (t.hit) {
+        const at = t.hit(this.camera.position, forward)
+        if (at !== null && at < near && at < (t.reach ?? 5.5)) { near = at; best = t }
+        continue
+      }
       to.copy(t.pos).sub(this.camera.position)
       const along = to.dot(forward), off = Math.sqrt(Math.max(0, to.lengthSq() - along * along))
       if (along < 0.2 || off > t.radius || along - t.radius > 5.5) continue
@@ -288,8 +323,8 @@ export class Game {
     // In the cabin the button always works, wherever the player looks.
     this.aim = this.here === this.lift ? (this.lift.moving ? null : this.lift.targets[0]) : best
     const l = this.aim && this.aim.ref !== this.open && label(this.store, this.aim.ref)
-    this.ui.setAim(l && this.aim ? { ...l, action: this.aim.ref === 'lift' ? (this.lift.at === 'main' ? 'Go down to the control plane' : 'Go up to the main deck') : 'Inspect' } : null)
-    if (this.open && this.aim?.ref !== this.open && !this.here.targets.some(t => t.ref === this.open && t.pos.distanceTo(this.camera.position) < t.radius + 6.5)) this.showCard(null)
+    this.ui.setAim(l && this.aim ? { ...l, action: this.aim.ref === 'lift' ? (this.lift.at === 'main' ? 'Go down to the control plane' : 'Go up to the main deck') : 'Inspect', click: this.aimedIngress()?.url ? (this.sites.live(this.aim.ref.slice(10)) ? 'Use the site' : 'Open the site in a new tab') : undefined } : null)
+    if (this.open && this.aim?.ref !== this.open && !this.here.targets.some(t => t.ref === this.open && t.pos.distanceTo(this.camera.position) < (t.reach ?? t.radius + 5.5) + 1)) this.showCard(null)
   }
 
   // ---------------------------------------------------------------- settings

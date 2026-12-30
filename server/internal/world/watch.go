@@ -3,11 +3,13 @@ package world
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	netv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
@@ -33,6 +35,8 @@ type Watcher struct {
 	Hidden  map[string]bool
 	Publish func(State)
 	Ready   func()
+	Ports   Ports
+	Watched func() bool // whether anybody plays; sites are only checked then
 
 	mu      sync.Mutex
 	cluster Cluster
@@ -89,9 +93,10 @@ func (w *Watcher) Run(ctx context.Context) {
 	}
 	cancel()
 
+	sites := checker{sites: map[string]Site{}, seen: map[string]sighting{}}
 	build := func() State {
 		all := labels.Everything()
-		s := Source{Hidden: w.Hidden, Now: time.Now()}
+		s := Source{Hidden: w.Hidden, Now: time.Now(), Ports: w.Ports, Sites: sites.all()}
 		s.Nodes, _ = core.Nodes().Lister().List(all)
 		s.Namespaces, _ = core.Namespaces().Lister().List(all)
 		s.Pods, _ = core.Pods().Lister().List(all)
@@ -125,6 +130,29 @@ func (w *Watcher) Run(ctx context.Context) {
 			case <-t.C:
 				w.poll(ctx)
 				mark()
+			}
+		}
+	}()
+	go func() {
+		service := func(ns, name string) *corev1.Service {
+			s, _ := core.Services().Lister().Services(ns).Get(name)
+			return s
+		}
+		t := time.NewTicker(siteLook)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if !w.Watched() {
+					continue
+				}
+				list, _ := ing.Lister().List(labels.Everything())
+				list = slices.DeleteFunc(slices.Clone(list), func(i *netv1.Ingress) bool { return w.Hidden[i.Namespace] })
+				if sites.check(ctx, list, service) {
+					mark()
+				}
 			}
 		}
 	}()

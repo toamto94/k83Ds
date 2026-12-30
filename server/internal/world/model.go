@@ -113,6 +113,9 @@ type Ingress struct {
 	Hosts     []string `json:"hosts"`
 	Services  []string `json:"services"`
 	TLS       bool     `json:"tls"`
+	URL       string   `json:"url,omitempty"`   // for the player's browser; "" when the ingress names no address
+	Code      int      `json:"code,omitempty"`  // HTTP status of the site, 0 while unknown
+	Frame     []string `json:"frame,omitempty"` // who may embed the site, see Site
 	Created   int64    `json:"created"`
 }
 

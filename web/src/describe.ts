@@ -55,7 +55,7 @@ export function describe(store: Store, ref: string): Card | null {
     case 'ingresses': {
       const g = d.ingresses.get(id)
       if (!g) return null
-      return { kind: 'Ingress', title: g.name, hint: 'An ingress lets traffic from outside into the cluster. The amber line leads to its service.', state: g.tls ? 'Encrypted (TLS)' : 'Not encrypted', color: g.tls ? GOOD : WAIT, rows: [['Namespace', g.ns], ['Hosts', g.hosts.join(', ') || 'any'], ['Services', g.services.map(s => s.split('/')[1]).join(', ') || 'none'], ['Age', age(g.created)]] }
+      return { kind: 'Ingress', title: g.name, hint: 'An ingress lets traffic from outside into the cluster. The amber line leads to its service.', state: !g.code ? 'No answer from the site yet' : g.code >= 400 ? `The site answers with status ${g.code}` : 'The site works', color: !g.code ? WAIT : g.code >= 400 ? BAD : GOOD, rows: [['Namespace', g.ns], ['Address', g.url || 'none'], ['Encrypted', g.tls ? 'yes (TLS)' : 'no'], ['Hosts', g.hosts.join(', ') || 'any'], ['Services', g.services.map(s => s.split('/')[1]).join(', ') || 'none'], ['Age', age(g.created)]] }
     }
     case 'claims': {
       const c = d.claims.get(id)

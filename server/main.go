@@ -28,15 +28,18 @@ func main() {
 	kubeconfig := flag.String("kubeconfig", os.Getenv("KUBECONFIG"), "kubeconfig for running outside a cluster")
 	name := flag.String("cluster-name", "", "name shown in the game")
 	hide := flag.String("hide-namespaces", "kube-public,kube-node-lease", "comma-separated namespaces that get no room")
+	var ports world.Ports
+	flag.IntVar(&ports.HTTP, "site-http-port", 80, "port at which browsers reach the ingress controller")
+	flag.IntVar(&ports.HTTPS, "site-https-port", 443, "the same for HTTPS")
 	flag.Parse()
 
-	if err := run(*addr, *web, *kubeconfig, *name, *hide); err != nil {
+	if err := run(*addr, *web, *kubeconfig, *name, *hide, ports); err != nil {
 		slog.Error("stopped", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(addr, web, kubeconfig, name, hide string) error {
+func run(addr, web, kubeconfig, name, hide string, ports world.Ports) error {
 	// With an empty path this falls back to the service account in the pod.
 	cfg, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
 	if err != nil {
@@ -63,7 +66,7 @@ func run(addr, web, kubeconfig, name, hide string) error {
 
 	h := hub.New()
 	var ready atomic.Bool
-	w := &world.Watcher{Client: client, Metrics: usage, Name: name, Hidden: hidden, Publish: h.Publish, Ready: func() {
+	w := &world.Watcher{Client: client, Metrics: usage, Name: name, Hidden: hidden, Publish: h.Publish, Ports: ports, Watched: h.Watched, Ready: func() {
 		ready.Store(true)
 		slog.Info("the cluster is loaded")
 	}}
@@ -116,7 +119,9 @@ func secure(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "SAMEORIGIN")
 		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:")
+		// frame-src and connect-src let the big displays show the sites behind the
+		// cluster's ingresses, and find out first if the browser can reach them.
+		h.Set("Content-Security-Policy", "default-src 'self'; frame-src http: https:; connect-src 'self' http: https:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:")
 		next.ServeHTTP(w, r)
 	})
 }
