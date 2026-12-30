@@ -54,6 +54,7 @@ type Node struct {
 type Namespace struct {
 	Name        string `json:"name"`
 	Terminating bool   `json:"terminating"`
+	Actions     bool   `json:"actions,omitempty"` // whether players may act here
 	Created     int64  `json:"created"`
 }
 

@@ -8,7 +8,7 @@ export interface KNode {
   cpu: number; mem: number; cpuReq: number; memReq: number; cpuUse: number; memUse: number
   pods: number; maxPods: number; version: string; os: string; arch: string; zone?: string; created: number
 }
-export interface Namespace { name: string; terminating: boolean; created: number }
+export interface Namespace { name: string; terminating: boolean; actions?: boolean; created: number }
 export interface Workload { kind: string; ns: string; name: string; desired: number; ready: number; schedule?: string; suspended?: boolean; created: number }
 export interface Container { name: string; image: string; ready: boolean; state: string; restarts: number }
 export interface Pod {

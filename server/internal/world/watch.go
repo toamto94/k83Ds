@@ -33,6 +33,7 @@ type Watcher struct {
 	Metrics metrics.Interface // may be nil
 	Name    string
 	Hidden  map[string]bool
+	Actions map[string]bool // namespaces in which players may act
 	Publish func(State)
 	Ready   func()
 	Ports   Ports
@@ -96,7 +97,7 @@ func (w *Watcher) Run(ctx context.Context) {
 	sites := checker{sites: map[string]Site{}, seen: map[string]sighting{}}
 	build := func() State {
 		all := labels.Everything()
-		s := Source{Hidden: w.Hidden, Now: time.Now(), Ports: w.Ports, Sites: sites.all()}
+		s := Source{Hidden: w.Hidden, Actions: w.Actions, Now: time.Now(), Ports: w.Ports, Sites: sites.all()}
 		s.Nodes, _ = core.Nodes().Lister().List(all)
 		s.Namespaces, _ = core.Namespaces().Lister().List(all)
 		s.Pods, _ = core.Pods().Lister().List(all)

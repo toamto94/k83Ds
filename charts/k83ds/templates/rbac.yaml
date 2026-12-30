@@ -1,4 +1,4 @@
-# Read-only. Secrets and ConfigMaps are left out on purpose: the game only shows
+# Read-only, apart from actions.yaml. Secrets and ConfigMaps are left out on purpose: the game only shows
 # their names, which it finds in the pods that use them.
 apiVersion: v1
 kind: ServiceAccount

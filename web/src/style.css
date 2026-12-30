@@ -20,7 +20,7 @@ button, input, select { font: inherit; color: inherit; }
 .aim b { display: block; font-size: 18px; font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; }
 .aim span { color: var(--soft); font-size: 15px; }
 kbd { font: inherit; font-weight: 600; font-size: 14px; border: 1px solid #ffffff59; border-radius: 4px; padding: 0 7px; margin-right: 6px; color: var(--ink); }
-.hint { position: absolute; left: 50%; bottom: 22%; transform: translateX(-50%); padding: 8px 16px; background: var(--bg); font-size: 18px; }
+.tip { position: absolute; left: 50%; bottom: 22%; transform: translateX(-50%); padding: 8px 16px; background: var(--bg); font-size: 18px; }
 .run { position: absolute; left: 50%; top: 24px; transform: translateX(-50%); text-align: center; text-shadow: 0 0 3px #000, 0 1px 10px #000, 0 0 22px #000; }
 .run b { display: block; font-size: 38px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .run span { color: #d3e2e9; }
@@ -29,6 +29,7 @@ kbd { font: inherit; font-weight: 600; font-size: 14px; border: 1px solid #fffff
 .cheer span { font-size: 21px; color: #d3e2e9; }
 .toasts { position: absolute; left: 32px; bottom: 30px; display: grid; gap: 8px; }
 .toast { background: var(--bg); border-left: 3px solid #ff5a45; padding: 8px 14px; max-width: 420px; overflow-wrap: anywhere; }
+.toast.good { border-color: #7dffb0; }
 .keys { position: absolute; right: 32px; bottom: 26px; color: var(--soft); font-size: 15px; text-shadow: 0 1px 6px #000; display: flex; gap: 18px; }
 
 .card { position: absolute; right: 32px; top: 80px; width: min(400px, calc(100vw - 64px)); max-height: calc(100vh - 160px); overflow: hidden; background: var(--bg); border-top: 3px solid var(--c); padding: 18px 22px 20px; }
@@ -37,6 +38,9 @@ kbd { font: inherit; font-weight: 600; font-size: 14px; border: 1px solid #fffff
 .card .kind { color: var(--soft); }
 .card .state { color: var(--c); font-weight: 600; font-size: 18px; margin: 4px 0 8px; }
 .card .hint { color: var(--soft); margin-bottom: 12px; }
+.card .acts { display: grid; gap: 5px; padding: 10px 0; margin-bottom: 12px; border: solid var(--line); border-width: 1px 0; }
+.card .ask { background: #2b2413; border-left: 3px solid var(--go); padding: 10px 14px 12px; margin-bottom: 14px; overflow-wrap: anywhere; }
+.card .ask span { display: inline-block; margin: 8px 22px 0 0; }
 .card dl { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 3px 12px; font-size: 15px; }
 .card dt { color: var(--soft); }
 .card dd { overflow-wrap: anywhere; }
@@ -57,6 +61,7 @@ kbd { font: inherit; font-weight: 600; font-size: 14px; border: 1px solid #fffff
 .opts { display: grid; grid-template-columns: 130px 220px; gap: 12px 16px; margin-top: 28px; align-items: center; color: #c5d6dd; }
 .opts select { background: #101a20; border: 1px solid #ffffff3d; border-radius: 4px; padding: 6px 10px; }
 .opts input { accent-color: var(--go); width: 100%; }
+.opts input[type=text] { background: #101a20; border: 1px solid #ffffff3d; border-radius: 4px; padding: 6px 10px; }
 
 .map { position: absolute; inset: 0; pointer-events: auto; background: #04070af0; padding: 32px; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 18px; }
 .map header { display: flex; justify-content: space-between; align-items: center; gap: 24px; }

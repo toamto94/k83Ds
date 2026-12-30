@@ -23,6 +23,7 @@ If the cluster is empty, `kubectl apply -f examples/demo-workloads.yaml` adds a 
 | `C` | Creep, while you hold it |
 | `E` | Inspect, use the lift |
 | Click | Open the site on a big display |
+| `1` `2` `3` | Act on the pod you inspect, [where allowed](#act-on-the-cluster) |
 | `R` | Start a parkour course again |
 | `M` | Map and fast travel |
 | `Esc` | Menu with graphics, volume and mouse speed |
@@ -74,6 +75,24 @@ While somebody plays, the server asks each site for its first page once a minute
 
 To try it on a kind cluster without published ports, install an ingress controller and the demo workloads, forward a port such as `8088` to the controller, and install the game with `--set sites.httpPort=8088`. The demo shop is at `shop.localhost`, which browsers look for on your own machine.
 
+## Act on the cluster
+
+Out of the box the game only looks. If you name namespaces at installation, players can change three things there from the information panel of an engine: replace the pod, add a pod to its workload, or remove one. The game asks before each of them.
+
+![The game asks before it adds a pod](docs/act.jpg)
+
+```sh
+make kind ACT=shop,data                              # on kind
+helm upgrade ... --set 'actions.namespaces={shop,data}'  # anywhere else
+kubectl --namespace k83ds logs deployment/k83ds | grep "access code"
+```
+
+- **Access code.** The game has no login, so actions need a code, which players enter once in the menu. It is in the log and changes when the game restarts, unless you set `actions.code`.
+- **Few permissions.** The game may evict pods and set the number of pods, only in the namespaces you name. It cannot change what runs in a pod, and it does not get around disruption budgets.
+- **Limits.** One pod at a time, never below one and never above `actions.maxReplicas` (10). Pods that nothing would start again, and pods of jobs, cannot be replaced.
+- An autoscaler, or a tool such as Argo CD that syncs from Git, may undo a change of the number of pods.
+- Every action is written to the log of the game.
+
 ## Install on any cluster
 
 The chart needs an image that the cluster can pull. Pushing a tag such as `v0.1.0` publishes image and chart to the GitHub registry; make the two packages public once, and then:
@@ -84,7 +103,7 @@ helm install k83ds oci://ghcr.io/toamto94/charts/k83ds --version 0.1.0 --namespa
 
 Or push the image to a registry of your own and set `image.repository` and `image.tag`. On managed clusters the provider hides the control plane pods; the lowest deck then shows what the API server reports about itself. With [metrics-server](https://github.com/kubernetes-sigs/metrics-server) installed, engines and generators follow real usage.
 
-The game can only read from the Kubernetes API. It has no permission to read Secrets or ConfigMaps. It also has no login, so use `port-forward`, or put authentication in front of the ingress.
+Unless you allow [actions](#act-on-the-cluster), the game can only read from the Kubernetes API. It has no permission to read Secrets or ConfigMaps. It also has no login, so everyone who can open it sees the names and states of your objects. Use `port-forward`, or put authentication in front of the ingress.
 
 ## Develop
 
@@ -95,7 +114,7 @@ cd web && npm install && npm run dev               # the game, with live reload
 
 `?demo=8` at the end of the address shows an invented cluster with eight nodes instead of the real one.
 
-- `server/`: Go. Informers keep a copy of the cluster, `internal/world` turns it into a small model, `internal/hub` streams changes to browsers.
+- `server/`: Go. Informers keep a copy of the cluster, `internal/world` turns it into a small model, `internal/hub` streams changes to browsers, `internal/act` carries out actions.
 - `web/src/plan/`: the deck plan, computed from the model. `path.ts` bends the corridor and finds room for every namespace. Pure functions, covered by tests.
 - `web/src/ship/`: what stands on the decks. A new look for rooms needs an entry in `VIBES`, in `look.ts` and in `vibes.ts`. `web/src/gfx/`: materials, effects and rendering with three.js.
 - All geometry, textures and sounds are generated in code. There are no asset files apart from the font.
