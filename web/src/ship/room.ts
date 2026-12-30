@@ -53,7 +53,7 @@ export class Room extends Cell {
     this.title = plan.ns
     shell(this, mats, { h: this.h, style, r, window: true, lampPower: plan.gone ? 6 : (55 + t.w * 1.5) * vibe.power })
     this.flow = flowMaterial(mats.time)
-    this.fluid = plasmaMaterial(mats.time)
+    this.fluid = plasmaMaterial(mats.time, 0.28)
 
     // painted parking marks, one for each place
     const k = new Kit(), n = capacity(plan.tier)
@@ -73,7 +73,7 @@ export class Room extends Cell {
     this.decor = dress(this, mats, plan.vibe, style, r)
     haze(this.group, mats, lampSteps(t.d).flatMap(z => (t.w > 18 ? [-t.w / 4, t.w / 4] : [0]).map(x => ({ x, y: this.h - 0.36, z, r0: 0.5, r1: 1.7, h: this.h - 0.6, color: new THREE.Color(style.light).multiplyScalar(plan.gone ? 0 : 0.045) }))))
 
-    this.bank = new EngineBank(this.group, mats, n, this.h - 0.45)
+    this.bank = new EngineBank(this.group, mats, n, this.h - 0.45, style.accent)
     this.trouble = new Trouble(mats.time, pointScale)
     this.group.add(this.trouble.smoke, this.trouble.sparks, this.extras)
     this.pods = Array(n).fill(null)

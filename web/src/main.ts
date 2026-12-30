@@ -9,7 +9,7 @@ import { Game } from './game'
 import { h, type Settings } from './ui'
 
 const query = new URLSearchParams(location.search)
-const defaults: Settings = { quality: 'auto', volume: 0.7, sensitivity: 1, code: '' }
+const defaults: Settings = { quality: 'auto', volume: 0.7, music: 0.5, sensitivity: 1, fps: false, code: '' }
 
 function settings(): Settings {
   try { return { ...defaults, ...(JSON.parse(localStorage.getItem('k83ds') ?? '{}') as Partial<Settings>) } } catch { return defaults }
