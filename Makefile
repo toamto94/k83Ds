@@ -2,6 +2,13 @@
 CLUSTER ?= $(shell kind get clusters 2>/dev/null | head -n 1)
 IMAGE := ghcr.io/toamto94/k83ds
 TAG := dev-$(shell date +%s)
+# Docker without the buildx plugin falls back to its classic builder, which
+# knows neither --provenance nor the platform variables of BuildKit.
+ifeq ($(shell docker buildx version >/dev/null 2>&1 && echo yes),yes)
+BUILD := docker build --provenance=false
+else
+BUILD = DOCKER_BUILDKIT=0 docker build --build-arg BUILDPLATFORM=$(shell docker version --format '{{.Server.Os}}/{{.Server.Arch}}')
+endif
 
 .PHONY: help kind open uninstall test
 
@@ -13,7 +20,7 @@ help:
 
 kind:
 	@test -n "$(CLUSTER)" || { echo "No kind cluster found. Create one with: kind create cluster"; exit 1; }
-	docker build --provenance=false -t $(IMAGE):$(TAG) .
+	$(BUILD) -t $(IMAGE):$(TAG) .
 	kind load docker-image $(IMAGE):$(TAG) --name $(CLUSTER)
 	helm upgrade --install k83ds charts/k83ds --kube-context kind-$(CLUSTER) --namespace k83ds --create-namespace \
 	  --set image.tag=$(TAG) --set clusterName=$(CLUSTER) --wait --timeout 2m
