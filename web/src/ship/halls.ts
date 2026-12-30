@@ -7,11 +7,13 @@ import { Kit } from '../gfx/kit'
 import type { Materials } from '../gfx/materials'
 import { Sign, text } from '../gfx/signs'
 import { rng } from '../plan/random'
-import { CORRIDOR_H, CORRIDOR_W, DOOR, LIFT, LOWER_Y, POWER, powerSlot, roomFrame, type ShipPlan, TIERS, WALL } from '../plan/ship'
-import { Cell } from './cell'
+import { along, mitre, type ObstacleKind, onSection, outline, type Section } from '../plan/path'
+import { CORRIDOR_H, CORRIDOR_W, DOOR, LIFT, LOWER_Y, POWER, POWER_FRAME, powerSlot, type ShipPlan, WALL } from '../plan/ship'
+import { Cell, TALL } from './cell'
 import { haze, LOOK, white } from './engine'
-import { css, HEALTH_COLOR, nodeColor } from './look'
-import { ceiling, deck, lampSteps, shell, SHIP, wall } from './shell'
+import { CORRIDOR, css, HEALTH_COLOR, nodeColor } from './look'
+import { obstacle } from './obstacles'
+import { ceiling, deck, lampSteps, shell, SHIP, type Style, wall } from './shell'
 
 const GiB = 2 ** 30
 
@@ -19,75 +21,220 @@ export class Corridor extends Cell {
   private lines = new THREE.Group()
   private key = ''
   private flow: THREE.ShaderMaterial
-  constructor(plan: ShipPlan, mats: Materials) {
-    super('corridor', { x: 0, y: 0, z: 0, ry: 0 }, CORRIDOR_W, plan.length)
+  private shape: [number, number][][]
+  private parts: THREE.Group[] = []
+  constructor(readonly path: Section[], mats: Materials) {
+    super('corridor', { x: 0, y: 0, z: 0, ry: 0 }, CORRIDOR_W, 0)
     this.title = 'Main corridor'
     this.flow = flowMaterial(mats.time)
-    const L = plan.length, H = CORRIDOR_H, r = rng('corridor')
-    const doors: Record<number, number[]> = { [-1]: [POWER.z0 + POWER.w / 2], 1: [LIFT.z] }
-    for (const p of plan.rooms) doors[p.side].push(p.z0 + TIERS[p.tier].w / 2)
-    // Whole walls are cut into chunks between doors so that distant parts can be culled.
-    for (const s of [-1, 1]) {
-      const at = doors[s].sort((a, b) => a - b), cuts = [0, ...at.slice(1).map((d, i) => (d + at[i]) / 2), L]
-      at.forEach((door, i) => {
-        const a = cuts[i], b = cuts[i + 1], k = new Kit(), len = b - a
-        k.move((s * CORRIDOR_W) / 2, 0, s > 0 ? a : b, (-s * Math.PI) / 2, () => wall(k, len, H, SHIP, r, { doors: [s > 0 ? door - a : b - door] }))
-        k.build(mats, this.group)
-        this.wall((s * CORRIDOR_W) / 2, a, s * (CORRIDOR_W / 2 - 0.25), door - DOOR.w / 2)
-        this.wall((s * CORRIDOR_W) / 2, door + DOOR.w / 2, s * (CORRIDOR_W / 2 - 0.25), b)
-      })
-    }
-    const ends = new Kit()
-    ends.move(-CORRIDOR_W / 2, 0, 0, 0, () => wall(ends, CORRIDOR_W, H, SHIP, r, { doors: [CORRIDOR_W / 2] }))
-    ends.move(CORRIDOR_W / 2, 0, L, Math.PI, () => wall(ends, CORRIDOR_W, H, SHIP, r, { window: { from: 0.6, to: CORRIDOR_W - 0.6, y0: 1, y1: 2.8 } }))
-    ends.build(mats, this.group)
-    const pane = new THREE.Mesh(new THREE.PlaneGeometry(CORRIDOR_W - 1.2, 1.8), mats.glass)
-    pane.position.set(0, 1.9, L)
-    pane.rotation.y = Math.PI
-    this.group.add(pane)
-    this.wall(-CORRIDOR_W / 2, L - 0.3, CORRIDOR_W / 2, L + 0.2)
-    this.wall(-CORRIDOR_W / 2, -0.3, -DOOR.w / 2, 0.15)
-    this.wall(DOOR.w / 2, -0.3, CORRIDOR_W / 2, 0.15)
-    for (let a = 0; a < L; a += 18) {
-      const k = new Kit()
-      ceiling(k, CORRIDOR_W, a, Math.min(L, a + 18), H, { ...SHIP, lower: 0x596269 }, r)
-      k.build(mats, this.group)
-    }
-    this.floors.push(deck(mats, this.group, CORRIDOR_W, 0, L))
-    const n = Math.max(1, Math.round(L / 5)), k = new Kit()
-    for (let i = 0; i < n; i++) {
-      const z = ((i + 0.5) * L) / n
-      k.box('metal', 0, H - 0.2, z, 0.9, 0.12, 1.9, { color: 0x3a4249, bevel: 0.03 })
-      k.box('glow', 0, H - 0.268, z, 0.62, 0.02, 1.7, { color: SHIP.light, k: 6 })
-      this.lamp(0, H - 0.35, z, SHIP.light, 26, 10, true)
-    }
-    k.build(mats, this.group, false)
-    haze(this.group, mats, Array.from({ length: n }, (_, i) => ({ x: 0, y: H - 0.28, z: ((i + 0.5) * L) / n, r0: 0.45, r1: 1.3, h: H - 0.4, color: new THREE.Color(SHIP.light).multiplyScalar(0.03) })))
+    this.flow.side = THREE.DoubleSide
+    this.shape = path.map((_, i) => outline(path, i))
+    this.roof = CORRIDOR_H - 0.3
+    path.forEach((c, i) => this.section(c, i, mats))
     this.group.add(this.lines)
   }
 
+  private section(c: Section, i: number, mats: Materials) {
+    const { path } = this, part = new THREE.Group(), H = CORRIDOR_H, W = CORRIDOR_W / 2, st = CORRIDOR[c.look % CORRIDOR.length], r = rng(`corridor ${i}`), last = i === path.length - 1
+    this.group.add(part)
+    this.parts.push(part)
+    // Walls are cut into chunks between doors so that distant parts can be culled.
+    for (const s of [-1, 1] as const) {
+      const { from, to } = mitre(path, i, s * W), at = c.doors.filter(d => d.side === s).map(d => d.s).sort((a, b) => a - b), cuts = [from, ...at.slice(1).map((d, j) => (d + at[j]) / 2), to]
+      for (let j = 0; j < cuts.length - 1; j++) {
+        const a = cuts[j], b = cuts[j + 1], door = at[j] as number | undefined, k = new Kit(), len = b - a, p = along(c, s > 0 ? a : b, s * W)
+        k.move(p.x, 0, p.z, c.th - (s * Math.PI) / 2, () => wall(k, len, H, st, r, { doors: door === undefined ? [] : [s > 0 ? door - a : b - door] }))
+        k.build(mats, part)
+        for (const [x, y] of door === undefined ? [[a, b]] : [[a, door - DOOR.w / 2], [door + DOOR.w / 2, b]]) this.block(c, s * (W - 0.05), (x + y) / 2, 0.2, (y - x) / 2)
+      }
+    }
+    // The straight part of deck and ceiling ends where the inner wall of a bend ends. A wedge fills the rest.
+    const l = mitre(path, i, -W), q = mitre(path, i, W), a = Math.max(l.from, q.from), b = Math.min(l.to, q.to), o = c.obstacle
+    const roof = new Kit(), base = along(c, 0)
+    roof.move(base.x, 0, base.z, c.th, () => { for (let v = a; v < b - 0.01; v += 18) ceiling(roof, CORRIDOR_W, v, Math.min(b, v + 18), H, { ...st, lower: new THREE.Color(st.lower).lerp(new THREE.Color(0x9aa3a8), 0.35) }, r) })
+    // Beams hide the ends of the pipes at a bend.
+    roof.move(base.x, 0, base.z, c.th, () => { for (const v of [...(i ? [a] : []), ...(last ? [] : [b])]) roof.box('metal', 0, H - 0.25, v, CORRIDOR_W, 0.5, 0.2, { color: st.rib ?? 0x3a4249, bevel: 0.05 }) })
+    if (!last) this.bend(roof, i, st)
+    roof.build(mats, part)
+    const floor = (v0: number, v1: number) => {
+      const g = new THREE.Group()
+      g.position.set(c.x, 0, c.z)
+      g.rotation.y = c.th
+      this.floors.push(deck(mats, g, CORRIDOR_W, v0, v1, st.floor))
+      part.add(g)
+    }
+    if (o?.kind === 'gap') { floor(a, o.at); floor(o.at + o.len, b) } else floor(a, b)
+    if (!last) this.wedge(mats, part, path[i + 1], b, st)
+    if (o) obstacle(this, part, mats, c, i)
+
+    // Lamps keep away from what blocks them.
+    const k = new Kit(), free = o && o.kind !== 'gap' ? [[a, o.at], [o.at + o.len, b]] : [[a, b]], spots: Parameters<typeof haze>[2] = [], arches: number[] = []
+    for (const [v0, v1] of free) {
+      if (v1 - v0 < 1.4) continue
+      const n = Math.max(1, Math.round((v1 - v0) / 5))
+      for (let j = 0; j < n; j++) {
+        const v = v0 + ((j + 0.5) * (v1 - v0)) / n, p = along(c, v)
+        k.move(p.x, 0, p.z, c.th, () => {
+          k.box('metal', 0, H - 0.2, 0, 0.9, 0.12, 1.5, { color: 0x3a4249, bevel: 0.03 })
+          k.box('glow', 0, H - 0.268, 0, 0.62, 0.02, 1.3, { color: st.light, k: 6 })
+        })
+        this.lamps.push({ pos: new THREE.Vector3(p.x, H - 0.35, p.z), color: new THREE.Color(st.light), power: 26, reach: 10, key: true })
+        spots.push({ x: p.x, y: H - 0.28, z: p.z, r0: 0.45, r1: 1.3, h: H - 0.4, color: new THREE.Color(st.light).multiplyScalar(0.03) })
+        if (j) arches.push(v - (v1 - v0) / n / 2)
+      }
+    }
+    // Frames that roll a little further with every step make the corridor look wrung out.
+    arches.filter(v => c.doors.every(d => Math.abs(d.s - v) > DOOR.w / 2 + 0.5)).forEach((v, j) => {
+      const p = along(c, v)
+      k.move(p.x, 0, p.z, c.th, () => twistedArch(k, (i * 3 + j) * 0.21, st))
+    })
+    k.build(mats, part, false)
+    haze(part, mats, spots)
+
+    if (!i) { // the wall with the door to the bridge
+      const e = new Kit()
+      e.move(-W, 0, 0, 0, () => wall(e, CORRIDOR_W, H, st, r, { doors: [W] }))
+      e.build(mats, part)
+      for (const s of [-1, 1]) this.block(c, s * (W + DOOR.w / 2) / 2, -0.07, (W - DOOR.w / 2) / 2, 0.22)
+    }
+    if (last) { // a window at the far end
+      const e = new Kit(), p = along(c, c.len, W), at = along(c, c.len)
+      e.move(p.x, 0, p.z, c.th + Math.PI, () => wall(e, CORRIDOR_W, H, st, r, { window: { from: 0.6, to: CORRIDOR_W - 0.6, y0: 1, y1: 2.8 } }))
+      e.build(mats, part)
+      const pane = new THREE.Mesh(new THREE.PlaneGeometry(CORRIDOR_W - 1.2, 1.8), mats.glass)
+      pane.position.set(at.x, 1.9, at.z)
+      pane.rotation.y = c.th + Math.PI
+      part.add(pane)
+      this.block(c, 0, c.len - 0.05, W, 0.25)
+    }
+  }
+  private block(c: Section, x: number, s: number, hx: number, hs: number) { this.walls.push({ ...along(c, s, x), ry: c.th, hx, hz: hs, y0: 0, y1: TALL }) }
+
+  /** The joint after section i: pillars in both corners, and a lamp above. */
+  private bend(k: Kit, i: number, st: Style) {
+    const { path } = this, c = path[i], W = CORRIDOR_W / 2, turn = path[i + 1].th - c.th
+    if (Math.abs(turn) < 0.01) return
+    const inner = turn > 0 ? 1 : -1
+    for (const s of [-1, 1]) {
+      const p = along(c, mitre(path, i, s * W).to, s * W), rad = s === inner ? 0.34 : 0.26
+      k.cyl('metal', p.x, CORRIDOR_H / 2, p.z, rad, CORRIDOR_H, { seg: 14, color: st.rib ?? 0x4a535a })
+      for (const y of [0.35, 1.18, 2.7]) k.cyl('coated', p.x, y, p.z, rad + 0.025, 0.07, { seg: 14, color: st.accent })
+      this.posts.push({ x: p.x, z: p.z, r: rad })
+    }
+    const p = along(c, c.len, inner * 0.25)
+    k.add('metal', new THREE.TorusGeometry(0.85, 0.1, 10, 40), p.x, CORRIDOR_H - 0.16, p.z, { rx: Math.PI / 2, color: 0x3a4249 })
+    k.add('glow', new THREE.TorusGeometry(0.85, 0.04, 8, 40), p.x, CORRIDOR_H - 0.25, p.z, { rx: Math.PI / 2, color: st.accent, k: 3.5 })
+    this.lamps.push({ pos: new THREE.Vector3(p.x, CORRIDOR_H - 0.5, p.z), color: new THREE.Color(st.light), power: 14, reach: 8 })
+  }
+  /** Fills the wedge between two straight parts, above and below. */
+  private wedge(mats: Materials, part: THREE.Group, next: Section, end: number, st: Style) {
+    const c = this.path[this.path.indexOf(next) - 1], W = CORRIDOR_W / 2, turn = next.th - c.th, s = turn > 0 ? 1 : -1, t = c.len - end
+    if (t < 0.01) return
+    const pts = [along(c, end, s * W), along(c, end, -s * W), along(c, c.len + t, -s * W), along(next, t, -s * W)]
+    const fan = (y: number, up: boolean) => {
+      const g = new THREE.BufferGeometry(), pos: number[] = [], order = (s > 0) === up ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]
+      for (const n of order) pos.push(pts[n].x, y, pts[n].z)
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+      g.computeVertexNormals()
+      return g
+    }
+    const k = new Kit()
+    k.add('coated', fan(CORRIDOR_H - 0.03, false), 0, 0, 0, { color: st.lower })
+    k.build(mats, part, false)
+    const g = fan(0, true), p = g.attributes.position, uv: number[] = [], col: number[] = [], tint = new THREE.Color(st.floor ?? 0x9e9e9e)
+    for (let i = 0; i < p.count; i++) { uv.push(p.getX(i) * 0.5, p.getZ(i) * 0.5); col.push(tint.r, tint.g, tint.b) }
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3))
+    const m = new THREE.Mesh(g, mats.floor)
+    m.receiveShadow = true
+    part.add(m)
+    this.floors.push(m)
+  }
+
+  override contains(x: number, z: number) {
+    return this.shape.some(q => {
+      const side = q.map(([ax, az], i) => { const [bx, bz] = q[(i + 1) % 4]; return (bx - ax) * (z - az) - (bz - az) * (x - ax) })
+      return side.every(v => v >= 0) || side.every(v => v <= 0)
+    })
+  }
+
   /** One supply line per node runs along the deck from the power hall. */
-  refresh(plan: ShipPlan) {
-    const key = plan.nodes.join() + plan.length
+  refresh(nodes: string[]) {
+    const key = nodes.join()
     if (key === this.key) return
     this.key = key
     this.lines.traverse(o => (o as THREE.Mesh).geometry?.dispose())
     this.lines.clear()
-    const pos: number[] = [], uv: number[] = [], col: number[] = [], z0 = POWER.z0 + POWER.w / 2, c = new THREE.Color()
-    plan.nodes.slice(0, 12).forEach((_, i) => {
+    const pos: number[] = [], uv: number[] = [], col: number[] = [], tint = new THREE.Color()
+    nodes.slice(0, 12).forEach((_, i) => {
       const s = i % 2 ? 1 : -1, x = s * (1.55 + Math.floor(i / 2) * 0.1), w = 0.03
-      c.set(nodeColor(i))
-      for (const [a, b] of [[x - w, z0 - 0.0], [x + w, z0], [x + w, plan.length - 0.4], [x - w, z0], [x + w, plan.length - 0.4], [x - w, plan.length - 0.4]]) {
-        pos.push(a, 0.007, b); uv.push(b - z0, a < x ? 0 : 1); col.push(c.r, c.g, c.b)
-      }
+      let run = 0
+      tint.set(nodeColor(i))
+      this.path.forEach((c, j) => {
+        const l = mitre(this.path, j, x - w), r = mitre(this.path, j, x + w), o = c.obstacle, first = POWER.z0 + POWER.w / 2, end = j === this.path.length - 1 ? 0.4 : 0
+        // The lines dive below the deck wherever something is in the way.
+        const parts: [number, number, number, number][] = o ? [[l.from, r.from, o.at - 0.5, o.at - 0.5], [o.at + o.len + 0.5, o.at + o.len + 0.5, l.to - end, r.to - end]] : [[j ? l.from : first, j ? r.from : first, l.to - end, r.to - end]]
+        for (const [l0, r0, l1, r1] of parts) {
+          const a = along(c, l0, x - w), b = along(c, r0, x + w), d = along(c, l1, x - w), e = along(c, r1, x + w)
+          for (const [p, u, v] of [[a, l0, 0], [b, r0, 1], [e, r1, 1], [a, l0, 0], [e, r1, 1], [d, l1, 0]] as const) { pos.push(p.x, 0.007, p.z); uv.push(run + u, v); col.push(tint.r, tint.g, tint.b) }
+        }
+        run += c.len
+      })
     })
     const g = new THREE.BufferGeometry()
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
     g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
     g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3))
-    const m = new THREE.Mesh(g, this.flow)
-    m.material.side = THREE.DoubleSide
-    this.lines.add(m)
+    this.lines.add(new THREE.Mesh(g, this.flow))
+  }
+
+  /** Puts something that belongs to the corridor into the part where it stands. */
+  attach(o: THREE.Object3D) {
+    const far = (c: Section) => { const { s, off } = onSection(c, o.position.x, o.position.z); return Math.hypot(s - Math.max(0, Math.min(c.len, s)), off) }
+    this.parts[this.path.reduce((best, c, i) => (far(c) < far(this.path[best]) ? i : best), 0)].add(o)
+  }
+  /** Hides the parts behind the third bend, which nobody can see from x, z. */
+  cull(x: number, z: number) {
+    const near = (i: number) => { const { s, off } = onSection(this.path[i], x, z); return Math.hypot(s - Math.max(0, Math.min(this.path[i].len, s)), off) }
+    const at = this.path.reduce((best, _, i) => (near(i) < near(best) ? i : best), 0)
+    for (const step of [-1, 1]) for (let i = at, bends = 0; this.path[i]; i += step) {
+      this.parts[i].visible = bends < 3
+      if (this.path[i + step] && Math.abs(this.path[i + step].th - this.path[i].th) > 0.2) bends++
+    }
+  }
+
+  /** The obstacle right ahead of a point, or null. */
+  obstacleNear(x: number, z: number): ObstacleKind | null {
+    for (const c of this.path) if (c.obstacle) {
+      const { s, off } = onSection(c, x, z), o = c.obstacle
+      if (Math.abs(off) < CORRIDOR_W / 2 && s > o.at - 2.6 && s < o.at + o.len + 2.6) return o.kind
+    }
+    return null
+  }
+  /** The same distance along another corridor, for a player who stands in this one while it is rebuilt. */
+  carry(x: number, z: number, to: Corridor) {
+    let before = 0, best = { d: Infinity, s: 0, off: 0 }
+    for (const c of this.path) {
+      const { s, off } = onSection(c, x, z), t = Math.min(c.len, Math.max(0, s)), d = Math.hypot(s - t, off)
+      if (d < best.d) best = { d, s: before + t, off }
+      before += c.len
+    }
+    let left = best.s
+    const c = to.path.find(p => (left <= p.len ? true : ((left -= p.len), false))) ?? to.path[to.path.length - 1], o = c.obstacle
+    left = Math.min(Math.max(left, 1), c.len - 1)
+    if (o && left > o.at - 0.6 && left < o.at + o.len + 0.6) left = o.at - 0.6
+    return along(c, left, Math.max(-1.6, Math.min(1.6, best.off)))
+  }
+}
+
+/** The upper part of an eight-sided frame, turned by `roll`. */
+function twistedArch(k: Kit, roll: number, st: Style) {
+  const at = (i: number) => { const a = (i * Math.PI) / 4 + roll; return [Math.cos(a) * 2.45, 1.75 + Math.sin(a) * 1.72] }
+  for (let i = 0; i < 8; i++) {
+    const [x0, y0] = at(i), [x1, y1] = at(i + 1), len = Math.hypot(x1 - x0, y1 - y0), x = (x0 + x1) / 2, y = (y0 + y1) / 2, rz = Math.atan2(y1 - y0, x1 - x0)
+    if (Math.min(y0, y1) < 1.15) continue
+    k.box('metal', x, y, 0, len + 0.08, 0.2, 0.34, { rz, color: st.rib ?? 0x4a535a, bevel: 0.05 })
+    k.box('glow', x + Math.sin(rz) * 0.105, y - Math.cos(rz) * 0.105, 0, len * 0.7, 0.012, 0.05, { rz, color: i % 2 ? st.accent : st.light, k: 2.6 })
   }
 }
 
@@ -118,8 +265,7 @@ export class Bridge extends Cell {
       k.box('metal', u, 0.42, 14.1, 3.6, 0.84, 0.9, { color: 0x30373d, bevel: 0.06 })
       k.box('coated', u, 0.95, 13.9, 3.7, 0.08, 1.1, { color: 0x4a535a, bevel: 0.03, rx: 0.12 })
       for (let i = 0; i < 26; i++) k.box('glow', u - 1.5 + (i % 13) * 0.25, 1.005 + (i > 12 ? 0.022 : 0), 13.62 + (i > 12 ? 0.18 : 0), 0.13, 0.012, 0.07, { color: [0x4fc8ff, 0xffb14a, 0x7dffb0, 0xeaf6ff][(i * 7) % 4], k: (i * 5) % 3 ? 0.9 : 0.15, rx: 0.12 })
-      const a = this.world(u - 1.85, 0, 13.4), b = this.world(u + 1.85, 0, 14.7)
-      this.walls.push({ x0: Math.min(a.x, b.x), x1: Math.max(a.x, b.x), z0: Math.min(a.z, b.z), z1: Math.max(a.z, b.z) })
+      this.wall(u - 1.85, 13.4, u + 1.85, 14.7)
       // chair
       k.cyl('steel', u, 0.25, 12.4, 0.06, 0.5)
       k.cyl('metal', u, 0.03, 12.4, 0.36, 0.06, { seg: 20, color: 0x30373d })
@@ -215,7 +361,7 @@ export class PowerHall extends Cell {
   private gens: { name: string; rotor: THREE.Object3D; core: THREE.InstancedMesh; sign: Sign; speed: number; angle: number }[] = []
   private load = new Map<string, { ready: boolean; load: number }>()
   constructor(plan: ShipPlan, mats: Materials) {
-    super('power', roomFrame(-1, POWER.z0, POWER.w), POWER.w, plan.powerDepth)
+    super('power', POWER_FRAME, POWER.w, plan.powerDepth)
     this.title = 'Power hall'
     const h = 6.6, st = { ...SHIP, accent: 0xc9a227, light: 0xffe9cf }
     shell(this, mats, { h, style: st, r: rng('power'), window: true, lampPower: 85, lanes: [0] })

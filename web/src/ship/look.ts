@@ -1,16 +1,42 @@
 import type { Health } from '../data/types'
 import { hash } from '../plan/random'
+import type { VibeName } from '../plan/ship'
+import type { Mood } from '../audio'
+import type { Motif, Style } from './shell'
 
 export const NODE_COLORS = [0x29b6ff, 0xffa426, 0x7dff5a, 0xff4fa0, 0xa98bff, 0xffe14a, 0x2dffd0, 0xff6b4a, 0x5a7dff, 0xd0ff3a, 0xff8ae6, 0x9fe8ff]
 export const nodeColor = (index: number) => (index < 0 ? 0x334048 : NODE_COLORS[index % NODE_COLORS.length])
 export const css = (c: number) => '#' + c.toString(16).padStart(6, '0')
 export const HEALTH_COLOR: Record<Health, string> = { ok: '#5fd6ff', starting: '#ffc15e', degraded: '#ff9a3d', failing: '#ff5a45', done: '#8aa0ab', terminating: '#c3a4ff' }
 
-const ACCENTS = [0xd8662a, 0x2f7f9e, 0xc9a227, 0x4d8a57, 0xa8443c, 0x5c6fb0, 0x8a5a9c, 0x3f8f86]
-const PANELS = [0xb9c0c4, 0xa7b1b8, 0xc4c0b6, 0x9da9a6]
-const LIGHTS = [0xd9ecff, 0xffe9cf, 0xe6f4ff, 0xfff3e2]
-/** Every namespace keeps its own colours. */
-export function roomStyle(ns: string) {
-  const h = hash(ns) >>> 0
-  return { accent: ACCENTS[h % ACCENTS.length], panel: PANELS[(h >>> 4) % PANELS.length], lower: 0x3c454c, light: LIGHTS[(h >>> 8) % LIGHTS.length] }
+/** What a room is like. Red light and flicker are left to pods that fail, so no look uses them. */
+export interface Vibe {
+  accents: number[]; panels: number[]; lower: number; lights: number[]; dark: number; rib: number; second: number; floor: number
+  motif?: Motif; lean: number; ceiling?: Style['ceiling']; lamp?: Style['lamp']
+  /** Extra height, lamp power, and mist above the deck. */
+  lift: number; power: number; mist?: number
+  mood: Mood
 }
+export const VIBE: Record<VibeName, Vibe> = {
+  hangar: { accents: [0xd8662a, 0x2f7f9e, 0xc9a227], panels: [0xb9c0c4, 0xa7b1b8, 0xc4c0b6], lower: 0x3c454c, lights: [0xd9ecff, 0xfff3e2], dark: 0x23282d, rib: 0x4a535a, second: 0xffe9cf, floor: 0x9e9e9e, lean: 0, lift: 0.3, power: 1, mood: { notes: [55, 82.4], wave: 'triangle', air: 210, level: 0.5 } },
+  garden: { accents: [0x4d8a57, 0x7fa650, 0x3f8f86], panels: [0xdfe6dc, 0xd3dfd2], lower: 0x3b4d40, lights: [0xf4ffe0, 0xfff6d8], dark: 0x1f2a22, rib: 0xc8d2c6, second: 0xe9a8ff, floor: 0x8c9a86, motif: 'planter', lean: 0.03, ceiling: 'arches', lamp: 'ring', lift: 0.6, power: 1.15, mist: 0x0a140c, mood: { notes: [196, 293.7], wave: 'sine', air: 900, level: 0.35 } },
+  relic: { accents: [0xc9a227, 0xb88a3a], panels: [0x9a8c74, 0x8a8272], lower: 0x4a4236, lights: [0xffdca6, 0xffd08a], dark: 0x241f18, rib: 0x6e614c, second: 0xffc14a, floor: 0x9a8d78, motif: 'glyph', lean: 0.05, ceiling: 'arches', lamp: 'ring', lift: 1.2, power: 0.75, mist: 0x120d06, mood: { notes: [65.4, 98], wave: 'sine', air: 150, level: 0.9 } },
+  neon: { accents: [0xff3fb4, 0x35d6ff, 0xb26bff], panels: [0x3a3550, 0x2b3348], lower: 0x1b1a28, lights: [0xc9b8ff, 0xa8d4ff], dark: 0x100f18, rib: 0x2a2838, second: 0x35d6ff, floor: 0x55506e, motif: 'neon', lean: 0.12, ceiling: 'beams', lamp: 'bars', lift: 0.4, power: 0.6, mood: { notes: [73.4, 110], wave: 'sawtooth', air: 300, level: 0.28 } },
+  cryo: { accents: [0x5fb0d8, 0x7f9fe0], panels: [0xd8e8f0, 0xc6dcea], lower: 0x5a7286, lights: [0xbfe4ff, 0xcfeaff], dark: 0x1a2630, rib: 0x9cb6c6, second: 0x59c4ff, floor: 0xa8c4d6, motif: 'frost', lean: 0.02, lamp: 'bars', lift: 0.2, power: 0.9, mist: 0x24404f, mood: { notes: [392, 523.3], wave: 'sine', air: 1500, level: 0.22 } },
+  foundry: { accents: [0xb8744a, 0xc98a2a], panels: [0x7a5a48, 0x6a6058], lower: 0x3a2c26, lights: [0xffc890, 0xffd6a8], dark: 0x1c1512, rib: 0x54443a, second: 0xff9a3a, floor: 0x7a6a5e, motif: 'furnace', lean: 0.04, ceiling: 'beams', lift: 0.8, power: 0.85, mist: 0x140a04, mood: { notes: [41.2, 61.7], wave: 'sawtooth', air: 120, level: 0.7 } },
+}
+
+/** Every namespace keeps its own colours. */
+export function roomStyle(ns: string, vibe: VibeName): Style & { accent: number; light: number } {
+  const h = hash(ns) >>> 0, v = VIBE[vibe], pick = (a: number[], by: number) => a[(h >>> by) % a.length]
+  return { accent: pick(v.accents, 0), panel: pick(v.panels, 4), lower: v.lower, light: pick(v.lights, 8), dark: v.dark, rib: v.rib, second: v.second, floor: v.floor, motif: v.motif, lean: v.lean, ceiling: v.ceiling, lamp: v.lamp }
+}
+
+/** The parts of the corridor differ a little, too. */
+export const CORRIDOR: Style[] = [
+  { accent: 0xd8662a, panel: 0xb9c0c4, lower: 0x3c454c, light: 0xd9ecff },
+  { accent: 0x2f7f9e, panel: 0x8f9ca6, lower: 0x2c363e, light: 0xb8dcff, rib: 0x5d6c78, lean: 0.06 },
+  { accent: 0xc9a227, panel: 0xb0a690, lower: 0x453d32, light: 0xffe0b4, dark: 0x25211b, rib: 0x5e5546, lean: 0.03 },
+  { accent: 0x7a5fc0, panel: 0x6d6c84, lower: 0x26253a, light: 0xcfc4ff, dark: 0x16151f, rib: 0x45435c, second: 0x7fd8ff, motif: 'neon', lean: 0.1 },
+  { accent: 0x4d8a57, panel: 0xc2ccc0, lower: 0x35443a, light: 0xeaffdf, second: 0xe9a8ff, motif: 'planter', lean: 0.03 },
+]

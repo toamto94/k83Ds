@@ -19,10 +19,16 @@ If the cluster is empty, `kubectl apply -f examples/demo-workloads.yaml` adds a 
 | --- | --- |
 | `W` `A` `S` `D`, mouse | Walk and look |
 | `Shift` | Run |
+| `Space` | Jump |
+| `C` | Creep, while you hold it |
 | `E` | Inspect, use the lift |
 | Click | Open the site on a big display |
 | `M` | Map and fast travel |
 | `Esc` | Menu with graphics, volume and mouse speed |
+
+The way to a namespace is part of the game: there are gaps to jump, cargo to climb and a duct to creep through. If you fall, you are back at the edge. Fast travel on the map leads around every obstacle.
+
+![A gap in the main corridor](docs/corridor.jpg)
 
 ## What is what
 
@@ -31,7 +37,7 @@ If the cluster is empty, `kubectl apply -f examples/demo-workloads.yaml` adds a 
 | Cluster | The bridge, with a hologram in which pods circle their nodes |
 | Control plane | The lowest deck: the API server is the reactor, with etcd, the scheduler and the controller manager around it |
 | Node | A generator in the power hall. Its colour marks every engine it feeds |
-| Namespace | A room off the main corridor |
+| Namespace | A room off the winding main corridor, in one of six looks |
 | Pod | An engine. Its rings are the containers, its speed is the CPU use |
 | Missing replica | An empty engine mount |
 | Service | A console below the window, with green lines to its pods |
@@ -79,6 +85,6 @@ cd web && npm install && npm run dev               # the game, with live reload
 `?demo=8` at the end of the address shows an invented cluster with eight nodes instead of the real one.
 
 - `server/`: Go. Informers keep a copy of the cluster, `internal/world` turns it into a small model, `internal/hub` streams changes to browsers.
-- `web/src/plan/`: the deck plan, computed from the model. Pure functions, covered by tests.
-- `web/src/ship/`: what stands on the decks. `web/src/gfx/`: materials, effects and rendering with three.js.
+- `web/src/plan/`: the deck plan, computed from the model. `path.ts` bends the corridor and finds room for every namespace. Pure functions, covered by tests.
+- `web/src/ship/`: what stands on the decks. A new look for rooms needs an entry in `VIBES`, in `look.ts` and in `vibes.ts`. `web/src/gfx/`: materials, effects and rendering with three.js.
 - All geometry, textures and sounds are generated in code. There are no asset files apart from the font.

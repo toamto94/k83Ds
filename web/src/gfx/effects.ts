@@ -98,6 +98,20 @@ export function hazeMaterial(time: { value: number }): THREE.ShaderMaterial {
   })
 }
 
+/** One thin layer of mist that drifts above the deck. */
+export function mistMaterial(time: { value: number }, color: number, layer: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { time, tint: { value: new THREE.Color(color) }, layer: { value: layer } }, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, toneMapped: false,
+    vertexShader: 'varying vec2 vU; varying vec3 vP; varying float vD; void main(){ vU=uv; vP=position; vec4 mv=modelViewMatrix*vec4(position,1.); vD=length(mv.xyz); gl_Position=projectionMatrix*mv; }',
+    fragmentShader: /* glsl */ `uniform float time,layer; uniform vec3 tint; varying vec2 vU; varying vec3 vP; varying float vD; ${NOISE}
+      void main(){
+        float n=vnoise(vec3(vP.xz*.55+vec2(time*.11,-time*.07)*(1.+layer*.4),layer*7.+time*.06))*.65+vnoise(vec3(vP.xz*1.6-time*.09,layer*3.+time*.1))*.35;
+        vec2 e=smoothstep(vec2(0.),vec2(.12),vU)*smoothstep(vec2(1.),vec2(.88),vU);
+        gl_FragColor=vec4(tint*smoothstep(.35,.85,n)*e.x*e.y*smoothstep(.6,3.,vD)*(1.-layer*.25),1.);
+      }`,
+  })
+}
+
 /** Smoke and sparks above broken engines. Every particle's path follows from its seed, so the CPU does nothing per frame. */
 export class Trouble {
   readonly smoke: THREE.Points

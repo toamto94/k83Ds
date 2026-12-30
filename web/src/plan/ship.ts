@@ -1,18 +1,12 @@
 // Where everything is. Pure functions and plain data, so it can be tested
 // without a browser. All sizes are metres.
+export * from './measure'
 import type { Store } from '../data/store'
 import { controlPlanePart } from '../data/store'
 import type { KNode, Pod } from '../data/types'
-
-export const CORRIDOR_W = 5
-export const CORRIDOR_H = 3.5
-export const WALL = 0.3 // between the corridor and a room; the door leaves run inside it
-export const LOWER_Y = -14
-export const DOOR = { w: 2.2, h: 2.6 }
-export const LIFT = { z: 5, size: 3.2 }
-export const POWER = { z0: 2, w: 17 }
-const GAP = 0.5
-const START = { [-1]: POWER.z0 + POWER.w + GAP, 1: 9 } as Record<number, number>
+import { hash, rng } from './random'
+import type { Frame } from './measure'
+import { layOut, type Room as Site, type Section } from './path'
 
 export interface Tier { cols: number[]; rows: number; w: number; d: number; h: number }
 export const TIERS: Tier[] = [
@@ -26,10 +20,16 @@ export const FIRST_ROW = 4.6
 export const ROW = 3.4
 export const capacity = (t: number) => TIERS[t].cols.length * TIERS[t].rows
 
-/** u runs along the wall with the door, v from the door into the room. */
-export function slotPosition(tier: number, slot: number): { u: number; v: number } {
-  const { cols } = TIERS[tier]
-  return { u: cols[slot % cols.length], v: FIRST_ROW + Math.floor(slot / cols.length) * ROW }
+/** u runs along the wall with the door, v from the door into the room. `shift` moves each column away from the door. */
+export function slotPosition(tier: number, slot: number, shift: number[] = []): { u: number; v: number } {
+  const { cols } = TIERS[tier], c = slot % cols.length
+  return { u: cols[c], v: FIRST_ROW + Math.floor(slot / cols.length) * ROW + (shift[c] ?? 0) }
+}
+export const MAX_SHIFT = ROW / 2
+/** Every room sets its columns of engines back by different amounts, so that no two sides mirror each other. */
+export function columnShift(ns: string, tier: number): number[] {
+  const h = hash(ns) >>> 0, late = h & 1 ? 1 : -1, bent = h & 2
+  return TIERS[tier].cols.map(u => MAX_SHIFT * (bent && Math.abs(u) > 4 ? (u * late > 0 ? 0.4 : 0.8) : u * late > 0 ? 1 : 0))
 }
 
 /**
@@ -79,28 +79,24 @@ export class SlotBook {
   get size() { return this.owner.size ? Math.max(...this.owner.keys()) + 1 : 0 }
 }
 
-export interface RoomPlan { ns: string; side: 1 | -1; z0: number; tier: number; gone: boolean; slots: SlotBook }
+/** The looks a room can have. What they consist of is defined in ship/look.ts. */
+export const VIBES = ['hangar', 'garden', 'relic', 'neon', 'cryo', 'foundry'] as const
+export type VibeName = (typeof VIBES)[number]
 
-export interface Frame { x: number; y: number; z: number; ry: number }
-export const roomFrame = (side: number, z0: number, w: number): Frame => ({ x: side * (CORRIDOR_W / 2 + WALL), y: 0, z: z0 + w / 2, ry: (side * Math.PI) / 2 })
-/** Room coordinates to ship coordinates. */
-export function place(f: Frame, u: number, v: number): { x: number; z: number } {
-  const c = Math.cos(f.ry), s = Math.sin(f.ry)
-  return { x: f.x + u * c + v * s, z: f.z - u * s + v * c }
-}
+export interface RoomPlan { ns: string; frame: Frame; tier: number; gone: boolean; vibe: VibeName; slots: SlotBook }
 
 export interface PowerSlot { u: number; v: number }
-export function powerSlot(i: number): PowerSlot { return { u: i % 2 ? 4.6 : -4.6, v: 5 + Math.floor(i / 2) * 6 } }
+export function powerSlot(i: number): PowerSlot { return { u: i % 2 ? 4.6 : -4.6, v: 5 + Math.floor(i / 2) * 6 + (i % 2 ? 2.4 : 0) } }
 
 /**
  * The deck plan. Rooms are ordered by the age of their namespace, so new ones
- * are added at the far end, and while the game runs nothing that already has
- * a place is moved unless a room has to grow.
+ * are added at the far end of the winding corridor (see path.ts), and while the
+ * game runs nothing that already has a place is moved unless a room has to grow.
  */
 export class ShipPlan {
   rooms: RoomPlan[] = []
   nodes: string[] = []
-  length = 0
+  path: Section[] = []
   powerDepth = 0
 
   /** Returns true when walls have to be rebuilt. */
@@ -109,28 +105,35 @@ export class ShipPlan {
     const byRoom = groupPods(store)
     const names = [...store.data.namespaces.values()].sort((a, b) => a.created - b.created || (a.name < b.name ? -1 : 1))
     for (const n of names) {
-      if (!this.rooms.some(r => r.ns === n.name)) this.rooms.push({ ns: n.name, side: 1, z0: 0, tier: 0, gone: false, slots: new SlotBook() })
+      if (!this.rooms.some(r => r.ns === n.name)) this.rooms.push({ ns: n.name, frame: { x: 0, y: 0, z: 0, ry: 0 }, tier: 0, gone: false, vibe: this.pickVibe(n.name), slots: new SlotBook() })
     }
     for (const r of this.rooms) {
       r.gone = !store.data.namespaces.has(r.ns)
       r.slots.update(byRoom.get(r.ns) ?? [])
       while (r.tier < TIERS.length - 1 && capacity(r.tier) < r.slots.size) r.tier++
     }
-    const at: Record<number, number> = { ...START }
-    for (const r of this.rooms) {
-      r.side = at[1] <= at[-1] ? 1 : -1
-      r.z0 = at[r.side]
-      at[r.side] += TIERS[r.tier].w + GAP
-    }
-    this.length = Math.max(at[1], at[-1]) + 1.5
-
     const nodes = [...store.data.nodes.values()].sort(byAge)
     this.nodes = [...this.nodes.filter(n => store.data.nodes.has(n)), ...nodes.map(n => n.name).filter(n => !this.nodes.includes(n))]
     this.powerDepth = Math.max(this.powerDepth, 5 + Math.max(1, Math.ceil(this.nodes.length / 2)) * 6)
+    const sites: Site[] = this.rooms.map(r => ({ seed: r.ns, w: TIERS[r.tier].w, d: TIERS[r.tier].d }))
+    const plan = layOut(sites, this.powerDepth)
+    this.path = plan.sections
+    this.rooms.forEach((r, i) => { r.frame = plan.frames[i] })
     return this.signature() !== before
   }
-  private signature() { return `${this.length}|${this.powerDepth}|${this.rooms.map(r => `${r.ns}:${r.side}:${r.z0}:${r.tier}:${r.gone}`)}` }
+  /** The name decides the look, but rooms close to each other never share one. */
+  private pickVibe(ns: string): VibeName {
+    const near = this.rooms.slice(-(VIBES.length - 2)).map(r => r.vibe), free = VIBES.filter(v => !near.includes(v))
+    return free[Math.floor(rng(`vibe ${ns}`)() * free.length)]
+  }
+  private signature() {
+    const n = (x: number) => x.toFixed(3)
+    return `${this.powerDepth}|${this.path.map(s => `${n(s.x)},${n(s.z)},${n(s.th)},${n(s.len)}`)}|${this.rooms.map(roomKey)}`
+  }
 }
+
+/** Changes when a room has to be built again. */
+export const roomKey = (r: RoomPlan) => `${r.ns}:${r.frame.x.toFixed(3)}:${r.frame.z.toFixed(3)}:${r.frame.ry.toFixed(4)}:${r.tier}:${r.gone}`
 
 function byAge(a: KNode, b: KNode) { return a.created - b.created || (a.name < b.name ? -1 : 1) }
 
