@@ -26,6 +26,8 @@ spec:
           args:
             - -cluster-name={{ .Values.clusterName }}
             - -hide-namespaces={{ join "," .Values.hideNamespaces }}
+            - -site-http-port={{ .Values.sites.httpPort }}
+            - -site-https-port={{ .Values.sites.httpsPort }}
           ports:
             - {name: http, containerPort: 8080}
           readinessProbe:

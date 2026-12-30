@@ -8,6 +8,7 @@ import { FONT, Sign, text } from '../gfx/signs'
 import { hash, rng } from '../plan/random'
 import { capacity, columnShift, slotPosition, TIERS, WALL, type RoomPlan } from '../plan/ship'
 import { Cell, type Hum, type Target } from './cell'
+import { hangDisplays } from './display'
 import { CORE_Y, ENGINE_R, EngineBank, haze, LOOK, MAX_RINGS, white, type EngineState } from './engine'
 import { css, HEALTH_COLOR, nodeColor, roomStyle, VIBE } from './look'
 import { lampSteps, shell } from './shell'
@@ -17,7 +18,7 @@ const PLATE = { w: 320, h: 112, cols: 6 }
 const SERVICE = new THREE.Color(0x1effa8), STORAGE = new THREE.Color(0x8f6bff), OUTSIDE = new THREE.Color(0xffb14a)
 type Path = [number, number][]
 
-/** One namespace. Pods are engines, services are consoles below the window, claims are tanks, ingresses are hatches. */
+/** One namespace. Pods are engines, services are consoles below the window, claims are tanks, ingresses are hatches with a big display. */
 export class Room extends Cell {
   /** The parts in the corridor: the sign and the alarm above the door. */
   readonly outside = new THREE.Group()
@@ -206,6 +207,7 @@ export class Room extends Cell {
       text(c, this.subtitle, 0.2, 0.41, 0.13, this.broken ? HEALTH_COLOR.failing : '#8fb8c6', w - 0.3, 500)
     })
     this.fitExtras(store)
+    for (const d of this.displays) this.lamps.push({ pos: d.target.pos.clone().lerp(this.world(0, 2, this.d / 2), 0.12), color: new THREE.Color(0xbcd8ea), power: 9, reach: 9 })
     this.targets = [...this.engineTargets, ...this.extraTargets]
   }
 
@@ -214,11 +216,11 @@ export class Room extends Cell {
     const { ns, tier } = this.plan, t = TIERS[tier]
     const mine = <T extends { ns: string; created: number; name: string }>(m: Map<string, T>) => [...m].filter(([, o]) => o.ns === ns).sort((a, b) => a[1].created - b[1].created || (a[0] < b[0] ? -1 : 1))
     const services: [string, Service][] = mine(store.data.services).slice(0, Math.floor((t.w - 2.4) / 1.5))
-    const ingresses: [string, Ingress][] = mine(store.data.ingresses).slice(0, 2)
+    const allIngresses: [string, Ingress][] = mine(store.data.ingresses), ingresses = allIngresses.slice(0, 2)
     const claims: [string, Claim][] = mine(store.data.claims)
     const users = new Map<string, number[]>()
     this.pods.forEach((id, i) => { for (const c of (id && store.data.pods.get(id)?.claims) || []) users.set(c, [...(users.get(c) ?? []), i]) })
-    const key = JSON.stringify([services, ingresses, claims, [...users], this.pods])
+    const key = JSON.stringify([services, allIngresses, claims, [...users], this.pods])
     if (key === this.extrasKey) return
     this.extrasKey = key
     this.extras.traverse(o => { const m = o as THREE.Mesh; m.geometry?.dispose(); const x = (m.material as THREE.MeshBasicMaterial)?.map; if (x) { x.dispose(); (m.material as THREE.Material).dispose() } })
@@ -280,6 +282,9 @@ export class Room extends Cell {
         if (cu !== undefined) strips.add([[u - side * 0.3, v], [u - side * 0.75, v], [u - side * 0.75, lane], [cu, lane]], OUTSIDE)
       }
     })
+
+    this.displays = hangDisplays(this, this.h, k, this.extras, allIngresses)
+    for (const d of this.displays) this.extraTargets.push(d.target)
 
     const fluids: { u: number; v: number; level: number; color: THREE.Color }[] = []
     const perSide = Math.floor((t.w / 2 - 2.0) / 1.05)

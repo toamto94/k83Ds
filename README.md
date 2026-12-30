@@ -22,6 +22,7 @@ If the cluster is empty, `kubectl apply -f examples/demo-workloads.yaml` adds a 
 | `Space` | Jump |
 | `C` | Creep, while you hold it |
 | `E` | Inspect, use the lift |
+| Click | Open the site on a big display |
 | `M` | Map and fast travel |
 | `Esc` | Menu with graphics, volume and mouse speed |
 
@@ -40,13 +41,27 @@ The way to a namespace is part of the game: there are gaps to jump, cargo to cli
 | Pod | An engine. Its rings are the containers, its speed is the CPU use |
 | Missing replica | An empty engine mount |
 | Service | A console below the window, with green lines to its pods |
-| Ingress | A round hatch, with an amber line to its service |
+| Ingress | A big display with the live website, and a round hatch with an amber line to its service |
 | Persistent volume claim | A tank next to the door, with a violet line to its pod |
 | Deployment, StatefulSet, DaemonSet, Job, CronJob | The group an engine stands in, named on its plate |
 | ConfigMap, Secret | Names on the engine's information panel |
 | Warning event | The bridge screen and the information panel |
 
 Engine colours: blue runs, amber starts, orange is not ready, red is broken, dark has finished.
+
+## Big displays
+
+A room with an ingress has a huge display on its far wall. It shows the live website, and a click hands you the mouse to use it. If the site cannot be shown, the display says why, and a click opens it in a new tab.
+
+![A web shop on the big display of its namespace](docs/display.jpg)
+
+- **Your browser has to reach the ingress.** It loads the site itself, from the host in the ingress. If your ingress controller listens on other ports than 80 and 443, set `sites.httpPort` and `sites.httpsPort`.
+- **The site has to allow it.** Many tools forbid other pages to show them, with the header `X-Frame-Options` or `Content-Security-Policy: frame-ancestors`. For a site of your own, `frame-ancestors 'self' http://localhost:8083` lets the game in.
+- **Logins** may not work inside the display, because browsers hold back cookies there. Use the new tab for those.
+
+While somebody plays, the server asks each site for its first page once a minute, to learn its status and these headers. A room has space for two displays.
+
+To try it on a kind cluster without published ports, install an ingress controller and the demo workloads, forward a port such as `8088` to the controller, and install the game with `--set sites.httpPort=8088`. The demo shop is at `shop.localhost`, which browsers look for on your own machine.
 
 ## Install on any cluster
 
@@ -58,7 +73,7 @@ helm install k83ds oci://ghcr.io/toamto94/charts/k83ds --version 0.1.0 --namespa
 
 Or push the image to a registry of your own and set `image.repository` and `image.tag`. On managed clusters the provider hides the control plane pods; the lowest deck then shows what the API server reports about itself. With [metrics-server](https://github.com/kubernetes-sigs/metrics-server) installed, engines and generators follow real usage.
 
-The game can only read. It has no permission to read Secrets or ConfigMaps. It also has no login, so use `port-forward`, or put authentication in front of the ingress.
+The game can only read from the Kubernetes API. It has no permission to read Secrets or ConfigMaps. It also has no login, so use `port-forward`, or put authentication in front of the ingress.
 
 ## Develop
 

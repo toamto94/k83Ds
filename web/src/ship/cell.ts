@@ -1,8 +1,13 @@
 import * as THREE from 'three'
 import { place, unplace, type Frame } from '../plan/ship'
+import type { Display } from './display'
 
 /** Something the player can look at and read. `ref` is `kind:id` in the store. */
-export interface Target { ref: string; pos: THREE.Vector3; radius: number }
+export interface Target {
+  ref: string; pos: THREE.Vector3; radius: number
+  /** For large flat things: how far away they work, and where a look hits them. */
+  reach?: number; hit?: (eye: THREE.Vector3, dir: THREE.Vector3) => number | null
+}
 export interface Lamp { pos: THREE.Vector3; color: THREE.Color; power: number; reach: number; key?: boolean; flicker?: () => number }
 /** An upright box, turned by `ry`. `y0` and `y1` are heights above the deck: the player can stand on it or creep below it. */
 export interface Box { x: number; z: number; ry: number; hx: number; hz: number; y0: number; y1: number }
@@ -23,6 +28,7 @@ export class Cell {
   posts: { x: number; z: number; r: number }[] = []
   targets: Target[] = []
   hums: Hum[] = []
+  displays: Display[] = []
   title = ''
   subtitle = ''
   update: (dt: number, t: number) => void = () => {}

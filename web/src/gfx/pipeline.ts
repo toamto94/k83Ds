@@ -1,7 +1,8 @@
 import * as THREE from 'three'
-import { BloomEffect, EffectComposer, EffectPass, RenderPass, SMAAEffect, ToneMappingEffect, ToneMappingMode, VignetteEffect } from 'postprocessing'
+import { BloomEffect, EffectComposer, EffectPass, Pass, RenderPass, SMAAEffect, ToneMappingEffect, ToneMappingMode, VignetteEffect } from 'postprocessing'
 import { N8AOPostPass } from 'n8ao'
 import type { Materials } from './materials'
+import { HoleCutter, type Hole } from './sites'
 
 export type Quality = 'low' | 'medium' | 'high'
 interface Level { scale: number; mirror: number; ao: 'Performance' | 'Medium' | null; shadow: number; smaa: boolean }
@@ -9,6 +10,14 @@ const LEVELS: Record<Quality, Level> = {
   low: { scale: 0.75, mirror: 0, ao: null, shadow: 0, smaa: false },
   medium: { scale: 1, mirror: 0.35, ao: 'Performance', shadow: 1024, smaa: true },
   high: { scale: 1.5, mirror: 0.5, ao: 'Medium', shadow: 2048, smaa: true },
+}
+
+/** Draws nothing. It asks the composer for the depth of the scene, which the holes for live sites need. */
+class DepthTap extends Pass {
+  depth: THREE.Texture | null = null
+  constructor() { super('DepthTap'); this.needsSwap = false; this.needsDepthTexture = true }
+  override setDepthTexture(t: THREE.Texture | null) { this.depth = t }
+  override render() {}
 }
 
 /** Everything between the scene and the screen, with quality levels. */
@@ -19,11 +28,13 @@ export class Pipeline {
   /** Extra resolution scale that automatic quality turns down before it changes the level. */
   private fine = 1
   private composer!: EffectComposer
+  private tap!: DepthTap
+  private cutter = new HoleCutter()
   private mirrorTarget: THREE.WebGLRenderTarget | null = null
   private mirrorCam = new THREE.PerspectiveCamera()
 
   constructor(canvas: HTMLCanvasElement, private scene: THREE.Scene, private camera: THREE.PerspectiveCamera) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false, depth: false })
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: true, powerPreference: 'high-performance', stencil: false, depth: false })
     this.renderer.toneMapping = THREE.NoToneMapping
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFShadowMap
@@ -39,6 +50,7 @@ export class Pipeline {
     this.mirrorTarget = null
     this.composer = new EffectComposer(this.renderer, { frameBufferType: THREE.HalfFloatType })
     this.composer.addPass(new RenderPass(this.scene, this.camera))
+    this.composer.addPass((this.tap = new DepthTap()))
     if (l.ao) {
       const ao = new N8AOPostPass(this.scene, this.camera)
       ao.configuration.aoRadius = 0.9
@@ -77,13 +89,14 @@ export class Pipeline {
   }
 
   /** `floorY` is the deck the player stands on, or null while the lift moves. */
-  render(dt: number, mats: Materials, floors: THREE.Object3D[], floorY: number | null) {
+  render(dt: number, mats: Materials, floors: THREE.Object3D[], floorY: number | null, holes: Hole[]) {
     this.renderer.info.reset()
     if (this.mirrorTarget) {
       mats.mirror.mirrorOn.value = floorY === null ? 0 : 1
       if (floorY !== null) this.renderMirror(mats, floors, floorY)
     }
     this.composer.render(dt)
+    this.cutter.cut(this.renderer, this.camera, this.tap.depth, holes)
   }
 
   /** Renders the room as seen from below the deck, for the polished floor. */

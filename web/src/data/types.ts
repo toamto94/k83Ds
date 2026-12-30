@@ -16,7 +16,7 @@ export interface Pod {
   cpuReq: number; memReq: number; cpuUse: number; memUse: number; ip?: string; claims?: string[]; configMaps?: string[]; secrets?: string[]; created: number
 }
 export interface Service { ns: string; name: string; type: string; clusterIP: string; external?: string[]; ports: string[]; pods: string[]; created: number }
-export interface Ingress { ns: string; name: string; hosts: string[]; services: string[]; tls: boolean; created: number }
+export interface Ingress { ns: string; name: string; hosts: string[]; services: string[]; tls: boolean; url?: string; code?: number; frame?: string[]; created: number }
 export interface Claim { ns: string; name: string; phase: string; class: string; bytes: number; created: number }
 export interface KEvent { ns: string; kind: string; object: string; reason: string; message: string; count: number; last: number }
 
