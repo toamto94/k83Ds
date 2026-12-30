@@ -146,6 +146,11 @@ export class Sound {
     this.tone(410 + Math.random() * 160, 380, 0.16, 0.012 * k, 'triangle')
   }
   jump() { this.burst('bandpass', 700, 1500, 0.14, 0.05, 0.8); this.tone(120, 170, 0.1, 0.05) }
+  bounce() { this.tone(150, 520, 0.32, 0.16, 'triangle'); this.burst('bandpass', 500, 1900, 0.25, 0.05, 0.9) }
+  /** The two beats of platforms that take turns. */
+  beat(which: number) { this.tone(which ? 330 : 247, which ? 330 : 247, 0.16, 0.07, 'triangle'); this.burst('highpass', 5200, 7000, 0.04, 0.03) }
+  checkpoint() { for (const [i, f] of [523, 784].entries()) this.tone(f, f, 0.5, 0.08, 'triangle', i * 0.1) }
+  finish() { for (const [i, f] of [392, 523, 659, 784, 1047].entries()) this.tone(f, f, 0.9, 0.08, 'triangle', i * 0.11) }
   /** `hard` is 0 to 1. */
   land(hard: number) { this.tone(105, 38, 0.18, 0.12 + hard * 0.25); this.burst('lowpass', 900, 250, 0.16, 0.08 + hard * 0.16) }
   fall() { this.burst('bandpass', 1600, 260, 0.9, 0.2, 0.8); this.tone(420, 90, 0.8, 0.05) }

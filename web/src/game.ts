@@ -6,8 +6,9 @@ import { makeSky } from './gfx/effects'
 import { Sites } from './gfx/sites'
 import { makeEnvironment, Materials } from './gfx/materials'
 import { Pipeline, type Quality } from './gfx/pipeline'
-import { LIFT, LOWER_Y, place, POWER, roomKey, ShipPlan, unplace, WALL, CORRIDOR_W } from './plan/ship'
+import { DOOR, LIFT, LOWER_Y, place, POWER, roomKey, ShipPlan, unplace, WALL, CORRIDOR_W } from './plan/ship'
 import type { ObstacleKind } from './plan/path'
+import { BEAT } from './plan/course'
 import { Player } from './player'
 import type { Cell, Target } from './ship/cell'
 import { Door } from './ship/door'
@@ -15,6 +16,7 @@ import { Bridge, ControlDeck, Corridor, Lift, PowerHall } from './ship/halls'
 import { Lights } from './ship/lights'
 import { HEALTH_COLOR, VIBE } from './ship/look'
 import { Room } from './ship/room'
+import { Run } from './run'
 import { UI, type MapRoom, type Settings } from './ui'
 
 const GAP_X = CORRIDOR_W / 2 + WALL / 2
@@ -47,6 +49,9 @@ export class Game {
   private known = new Set<ObstacleKind>()
   readonly sites = new Sites(document.getElementById('sites')!)
   private clock = 0
+  readonly run: Run
+  /** The time that platforms go by. */
+  private beat = 0
   private slow = { t: 0, n: 0 }
   private built = ''
 
@@ -63,7 +68,8 @@ export class Game {
     this.player.onStep = run => this.sound.step(run)
     this.player.onJump = () => this.sound.jump()
     this.player.onLand = hard => this.sound.land(hard)
-    this.player.onFall = () => { this.sound.fall(); void this.ui.blink(() => { this.player.pos.copy(this.player.safe); this.player.stand() }) }
+    this.player.onFall = () => { this.sound.fall(); void this.ui.blink(() => { this.player.rescue() }) }
+    this.player.onBounce = () => this.sound.bounce()
     this.bridge = new Bridge(this.mats)
     this.lower = new ControlDeck(this.mats)
     this.lift = new Lift(this.mats)
@@ -74,6 +80,7 @@ export class Game {
     this.player.yaw = 0.85
     this.player.pitch = -0.04
     this.ui = new UI(root, { play: () => this.play(), travel: id => void this.travel(id), closeMap: () => this.closeMap(), closeSite: () => this.closeSite(), settings: s => this.apply(s) }, settings)
+    this.run = new Run(this.scene, this.player, this.ui, this.sound, ns => `${store.cluster?.name ?? ''}/${ns}`)
     this.apply(settings, true)
     store.onChange(() => this.sync())
     addEventListener('resize', () => this.pipeline.resize())
@@ -122,7 +129,8 @@ export class Game {
       this.scene.add(r.group)
     }
     const old = this.corridor as Corridor | undefined
-    this.corridor = new Corridor(this.plan.path, this.mats)
+    this.corridor = new Corridor(this.plan.path, this.mats, old?.shafts)
+    const shaft = this.here === old && old ? old.shaftAt(this.player.pos.x, this.player.pos.z) : null
     for (const r of this.rooms.values()) this.corridor.attach(r.outside)
     old?.dispose()
     this.scene.add(this.corridor.group)
@@ -136,7 +144,10 @@ export class Game {
     }
     if (old && this.here === old) {
       this.here = this.corridor
-      if (JSON.stringify(old.path) !== JSON.stringify(this.corridor.path)) { Object.assign(this.player.pos, old.carry(this.player.pos.x, this.player.pos.z, this.corridor)); this.player.stand() }
+      // Whoever is on a course stays on it, even if the course moves.
+      const same = shaft && this.corridor.shafts.find(s => s.number === shaft.number && s.course.ns === shaft.course.ns)
+      if (same) { if (same !== shaft) this.run.shift(shaft, same) }
+      else if (JSON.stringify(old.path) !== JSON.stringify(this.corridor.path)) { Object.assign(this.player.pos, old.carry(this.player.pos.x, this.player.pos.z, this.corridor)); this.player.stand() }
     }
 
     for (const d of this.doors) d.dispose()
@@ -186,6 +197,7 @@ export class Game {
     if (!this.playing || e.repeat) return
     if (this.sites.using) { if (e.code === 'Escape') this.closeSite(); return }
     if (e.code === 'KeyM' || (e.code === 'Escape' && this.ui.mapOpen)) { if (this.ui.mapOpen) this.closeMap(); else this.openMap() }
+    if (e.code === 'KeyR' && !this.ui.mapOpen && this.here === this.corridor && this.run.shaft) void this.ui.blink(() => { this.run.restart(); this.lights.reset() })
     if (e.code === 'KeyE' && !this.ui.mapOpen) this.use()
   }
   /** A click on a big display opens its site: in the game where that works, otherwise in a new tab. */
@@ -234,7 +246,7 @@ export class Game {
       { id: 'lower', name: 'Control plane', note: 'Lowest deck', color: this.store.cluster?.apiReady ? '#5fd6ff' : HEALTH_COLOR.failing },
       ...this.plan.rooms.filter(r => !r.gone).map(r => ({ id: `room:${r.ns}`, name: r.ns, note: note(r.ns).subtitle, color: this.colorOf(r.ns) })),
     ]
-    this.ui.openMap(this.plan, rooms, { x: this.player.pos.x, z: this.player.pos.z, yaw: this.player.yaw, lower: this.player.pos.y < LOWER_Y / 2, here: this.here.id })
+    this.ui.openMap(this.plan, rooms, { x: this.player.pos.x, z: this.player.pos.z, yaw: this.player.yaw, lower: this.player.pos.y < LOWER_Y / 2, here: this.here.id }, ns => this.run.best(ns))
     document.exitPointerLock()
   }
   private colorOf(ns: string) {
@@ -251,6 +263,7 @@ export class Game {
     const c = [this.bridge, this.power, this.lower, this.corridor, this.lift, ...this.rooms.values()].find(x => x.id === id)
     if (!c) return
     this.lift.jump(id === 'lower' ? 'lower' : 'main')
+    this.run.leave()
     const p = place(c.frame, u, v)
     this.player.pos.set(p.x, c.frame.y, p.z)
     this.player.stand()
@@ -283,13 +296,24 @@ export class Game {
 
     for (const d of this.doors) d.update(dt, pos)
     const cells = this.visible()
-    const walls = cells.flatMap(c => c.walls)
+    // Courses stand still while the game is paused, and so does whoever is on one.
+    const shaft = this.here === this.corridor ? this.corridor.shaftAt(pos.x, pos.z) : null, held = !this.player.enabled && !!shaft
+    if (!held && cells.includes(this.corridor)) {
+      const before = this.beat
+      this.beat += dt
+      for (const s of this.corridor.shafts) s.move(this.beat, before)
+      if (shaft?.course.theme === 'neon' && Math.floor(before / BEAT.half) !== Math.floor(this.beat / BEAT.half)) this.sound.beat(Math.floor(this.beat / BEAT.half) % 2)
+    }
+    const walls = cells.flatMap(c => (c === this.corridor ? [...c.walls, ...this.corridor.shafts.flatMap(s => s.solids)] : c.walls))
     for (const d of this.doors) if (d.open < 0.75 && (inLift || Math.abs(d.pos.y - pos.y) < 2)) walls.push(d.box)
-    this.player.update(dt, walls, cells.flatMap(c => c.posts), cells.flatMap(c => c.gaps), this.here.roof)
+    else if (Math.abs(d.pos.y - pos.y) < 2) walls.push({ ...d.box, y0: DOOR.h })
+    const world = { walls, posts: cells.flatMap(c => c.posts), gaps: cells.flatMap(c => c.gaps), roof: shaft ? shaft.height - 1 : this.here.roof }
+    if (!held) { this.player.update(dt, world); this.run.update(dt, this.here === this.corridor ? this.corridor.shaftAt(pos.x, pos.z) : null, world) }
     // Doorways belong to no cell, so the player stays in the last one until inside the next.
     const now = cells.find(c => c.contains(pos.x, pos.z, -0.05) && (c === this.lift || Math.abs(c.frame.y - pos.y) < 1))
     if (now) { this.here = now; if (now !== this.lift) pos.y = now.frame.y }
-    this.ui.setPlace(this.here.title, this.here.subtitle)
+    if (shaft) this.ui.setPlace('Broken shaft', `The way to ${shaft.course.ns}`)
+    else this.ui.setPlace(this.here.title, this.here.subtitle)
 
     const all = [this.bridge, this.power, this.lower, this.corridor, this.lift, ...this.rooms.values()]
     for (const c of all) c.group.visible = cells.includes(c)
@@ -303,12 +327,12 @@ export class Game {
     this.lights.update(dt, this.camera.position, forward, cells.flatMap(c => c.lamps))
     this.pick(forward)
     this.hint()
-    this.sound.setMood(this.here instanceof Room ? VIBE[this.here.plan.vibe].mood : null)
+    this.sound.setMood(this.here instanceof Room ? VIBE[this.here.plan.vibe].mood : shaft ? VIBE[shaft.course.theme].mood : null)
     this.sound.update(this.camera, cells.flatMap(c => c.hums))
     const using = this.sites.using, holes = this.sites.update(dt, cells.flatMap(c => c.displays), this.camera)
     // The site can vanish while somebody uses it, for example with its ingress.
     if (using && !this.sites.using) { this.ui.setSite(null); this.pause() }
-    this.pipeline.render(dt, this.mats, cells.flatMap(c => c.floors), this.lift.moving && this.here === this.lift ? null : this.here.frame.y, holes)
+    this.pipeline.render(dt, this.mats, cells.flatMap(c => c.floors), (this.lift.moving && this.here === this.lift) || (shaft && !shaft.nearDeck(pos.x, pos.z)) ? null : this.here.frame.y, holes)
     this.adapt(dt)
   }
 
@@ -347,8 +371,9 @@ export class Game {
   /** Names the key for an obstacle until the player has used it once. */
   private hint() {
     const o = this.here === this.corridor ? this.corridor.obstacleNear(this.player.pos.x, this.player.pos.z) : null, act = o === 'crawl' ? 'creep' : 'jump'
-    if (o && (act === 'creep' ? this.player.low > 0.9 : !this.player.grounded && this.player.feet > 0.5)) this.known.add(o)
-    this.ui.setHint(o && !this.known.has(o) && !this.aim ? { key: act === 'creep' ? 'C' : 'Space', text: { gap: 'Jump across', climb: 'Jump up', crawl: 'Hold to creep through' }[o] } : null)
+    if (o && (act === 'creep' ? this.player.body.low > 0.9 : !this.player.body.grounded && this.player.body.feet > 0.5)) this.known.add(o)
+    const tip = this.here === this.corridor ? this.run.hint() : null
+    this.ui.setHint(tip ?? (o && !this.known.has(o) && !this.aim ? { key: act === 'creep' ? 'C' : 'Space', text: { gap: 'Jump across', climb: 'Jump up', crawl: 'Hold to creep through' }[o] } : null))
   }
 
   // ---------------------------------------------------------------- settings

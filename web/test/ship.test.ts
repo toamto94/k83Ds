@@ -60,6 +60,25 @@ describe('ship plan', () => {
     expect(q.v).toBeCloseTo(4)
   })
 
+  it('leads to the first three rooms through a course each', () => {
+    const { s, p } = load()
+    expect(p.path.filter(c => c.shaft).map(c => c.shaft!.course.ns)).toEqual(p.rooms.slice(0, 3).map(r => r.ns))
+    expect(p.rooms.slice(0, 3).map(r => r.vibe)).toEqual(['hangar', 'garden', 'neon'])
+    const courses = p.rooms.map(r => r.course)
+    s.apply({ del: { pods: [...s.data.pods.keys()].slice(0, 9) } })
+    p.update(s)
+    p.rooms.forEach((r, i) => expect(r.course).toBe(courses[i]))
+  })
+
+  it.each([1, 2, 3])('works with %i namespaces', n => {
+    const s = new Store()
+    s.apply({ full: true, set: { namespaces: Object.fromEntries(['kube-public', 'shop', 'default'].slice(0, n).map((name, i) => [name, { name, created: i }])) } } as never)
+    const p = new ShipPlan()
+    p.update(s)
+    expect(p.path.filter(c => c.shaft)).toHaveLength(n)
+    if (n > 1) expect(p.rooms[0].ns).toBe('shop')
+  })
+
   it('bends the corridor and gives neighbours different looks', () => {
     const { p } = load(4)
     p.path.slice(1).forEach((c, i) => expect(c.th).not.toBe(p.path[i].th))

@@ -2,7 +2,8 @@ import * as THREE from 'three'
 import { DOOR } from '../plan/ship'
 import { Kit } from '../gfx/kit'
 import type { Materials } from '../gfx/materials'
-import { TALL, type Box, type Cell } from './cell'
+import type { Box } from '../plan/motion'
+import { TALL, type Cell } from './cell'
 
 /** Two sliding leaves between two cells. */
 export class Door {
