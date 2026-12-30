@@ -20,7 +20,7 @@ export function obstacle(g: Ingress, me: URL): string | null {
   if (!g.url) return 'This ingress names no address that a browser could open'
   const url = new URL(g.url)
   if (url.origin === me.origin) return 'This site shares its address with the game'
-  if (!g.code) return 'The game gets no answer from this site'
+  if (!g.code) return 'No answer from this site yet'
   if (g.code >= 400) return g.code === 401 || g.code === 403 ? `The site asks for a login (status ${g.code})` : `The site answers with an error (status ${g.code})`
   if (g.code >= 300) return 'The site sends visitors on to another address'
   if (!mayFrame(g.frame ?? [], me)) return 'This site does not allow other pages to show it'
