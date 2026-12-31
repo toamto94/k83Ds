@@ -6,8 +6,8 @@ import { NOTE_NAMES } from '../gfx/decals'
 import { Kit } from '../gfx/kit'
 import type { Materials } from '../gfx/materials'
 import { Sign, text } from '../gfx/signs'
-import { type Course, beatLeft, CRUMBLE, crumbled, drafts, DUCT, isCheckpoint, type Pad, padAt, pitOf, solids, type Touched } from '../plan/course'
-import { ABYSS, type Box, type Draft, flight, GRAVITY, type Solid } from '../plan/motion'
+import { abyss, BACK, type Course, beatLeft, drafts, DUCT, fallen, isCheckpoint, type Pad, padAt, pitOf, solids, type Touched } from '../plan/course'
+import { type Body, type Box, type Draft, flight, GRAVITY, type Solid } from '../plan/motion'
 import { type Section, shaftFrame } from '../plan/path'
 import { rng } from '../plan/random'
 import { CORRIDOR_H, CORRIDOR_W, type Frame, place, unplace } from '../plan/ship'
@@ -40,13 +40,14 @@ export class Shaft {
   readonly fog: number
   sun: Sun | null = null
   readonly haze: Haze
-  /** Crumbling stones that somebody stepped on. */
+  /** Platforms that do not hold, once somebody has landed on them. */
   private touched: Touched = new Map()
   private deepest: number
   private open: boolean
   private todo: (() => void)[] = []
   private ticks: ((dt: number, t: number) => void)[] = []
   private moving: { pad: Pad; group: THREE.Group; push: number; hum: THREE.Vector3 | null; speed: number; part?: number }[] = []
+  private loose: { pad: Pad; group: THREE.Group; frame: THREE.Object3D }[] = []
   private hubs: { pad: Pad; group: THREE.Group }[] = []
   private flow: THREE.ShaderMaterial | null = null
   private reached = 0
@@ -101,7 +102,7 @@ export class Shaft {
         this.todo = scenery({ course: c, height: this.height, st: this.st, below: this.below, mats, group: this.group, r: rng(`scene ${c.ns}`), lamp: (...a) => this.lamp(...a), tick: fn => this.ticks.push(fn), sun: (w, color, power) => { this.sun = this.daylight([w.x, w.y, w.z], color, power, 48) } })
         this.todo.push(() => { const k = new Kit(); this.mouths(k); k.build(mats, this.group) })
       } else this.todo = [() => this.hull(r), () => this.deep(r)]
-      for (let i = 0; i < c.pads.length; i += 6) this.todo.push(() => { const still = new Kit(); c.pads.slice(i, i + 6).forEach((p, j) => this.pad(still, p, i + j, r)); still.build(mats, this.group) })
+      for (let i = 0; i < c.pads.length; i += 6) this.todo.push(() => { const still = new Kit(); c.pads.slice(i, i + 6).forEach((p, j) => (p.hold && p.kind !== 'crumble' ? this.brief(p, i + j, r) : this.pad(still, p, i + j, r))); still.build(mats, this.group) })
       this.todo.push(() => this.sign())
       // The first step is the longest and must not come on top of the preparation above.
       if (ms < 100) return false
@@ -117,11 +118,12 @@ export class Shaft {
 
   static keyOf(c: Section) { return [c.shaft!.course.ns, c.x, c.z, c.th, c.shaft!.at].join() }
   get gravity() { return this.course.gravity ?? GRAVITY }
-  /** What a fall is, for somebody who came as far as platform `pad`: well below everything near it. */
-  abyss(pad: number) { return Math.max(ABYSS, Math.min(...this.course.pads.slice(Math.max(0, pad - 2), pad + 4).map(p => p.y - (p.swing?.y ?? 0))) - 7) }
+  /** The height below which `b` has fallen, after coming as far as platform `pad`. */
+  abyss(pad: number, b: Body) { const { u, v } = this.local(b.pos.x, b.pos.z); return abyss(this.course, pad, u, v, b.feet, b.vy) }
   /** Somebody stands on a platform. Returns true when that makes it fall. */
   step(pad: number, t: number): boolean {
-    if (this.course.pads[pad].kind !== 'crumble' || t - (this.touched.get(pad) ?? -99) < CRUMBLE.back) return false
+    const { hold } = this.course.pads[pad]
+    if (!hold || t - (this.touched.get(pad) ?? -99) < hold + BACK) return false
     this.touched.set(pad, t)
     return true
   }
@@ -384,6 +386,22 @@ export class Shaft {
     if (m.hum) this.hums.push({ pos: m.hum, kind: 'crane', level: () => 0.12 + Math.min(1, m.speed / 1.6) * 0.8, pitch: () => 0.7 + Math.min(1, m.speed / 1.6) * 0.5 })
   }
 
+  /** A platform that gives way: everything that belongs to it falls together. An amber frame tells it from one that holds. */
+  private brief(p: Pad, i: number, r: R) {
+    const had = new Set(this.group.children), group = new THREE.Group(), frame = new THREE.Group(), own = new Kit(), k = new Kit()
+    this.pad(own, p, i, r)
+    own.build(this.mats, group)
+    for (const s of [-1, 1]) {
+      k.box('glow', 0, 0.006, s * (p.hv - 0.09), p.hu * 2 - 0.1, 0.012, 0.08, { color: 0xffb040, k: 2.6 })
+      k.box('glow', s * (p.hu - 0.09), 0.006, 0, 0.08, 0.012, p.hv * 2 - 0.26, { color: 0xffb040, k: 2.6 })
+    }
+    k.build(this.mats, frame)
+    frame.position.set(p.u, p.y, p.v)
+    frame.rotation.y = p.ry
+    group.add(...this.group.children.filter(o => !had.has(o)), frame)
+    this.group.add(group)
+    this.loose.push({ pad: p, group, frame })
+  }
   /** A block of old stone. */
   private rock(k: Kit, p: Pad, r: R) {
     const { st } = this, cut = (r() - 0.5) * p.hu * 0.8
@@ -515,6 +533,12 @@ export class Shaft {
       m.group.position.set(a.u, a.y, a.v)
       m.group.scale.set(1 + squash * 0.4, 1 - squash, 1 + squash * 0.4)
     }
+    for (const { pad, group, frame } of this.loose) {
+      const since = this.touched.get(this.course.pads.indexOf(pad)), hold = pad.hold!, age = since === undefined ? 99 : t - since, fall = Math.max(0, age - hold), gone = fallen(pad, since, t), warn = age < hold
+      group.visible = !gone || fall < 1.3
+      group.position.set(warn ? Math.sin(t * 61) * 0.02 : 0, gone ? -6.75 * fall * fall : 0, warn ? Math.cos(t * 53) * 0.02 : 0)
+      frame.visible = !warn || Math.sin(age * age * 22) > -0.2
+    }
     this.beats.forEach((b, i) => {
       const left = beatLeft(i as 0 | 1, t), warn = left < 0.6 && Math.sin(left * 42) > 0 ? 0.35 : 1
       for (const m of b.on) m.visible = left > 0
@@ -523,11 +547,11 @@ export class Shaft {
   }
   /** It shakes, falls, and grows again. */
   private crumble(p: Pad, g: THREE.Group, t: number) {
-    const since = this.touched.get(this.course.pads.indexOf(p)), age = since === undefined ? 99 : t - since, fall = Math.max(0, age - CRUMBLE.hold), gone = crumbled(since, t), shake = age < CRUMBLE.hold ? Math.min(1, age / CRUMBLE.hold + 0.25) * 0.035 : 0
+    const since = this.touched.get(this.course.pads.indexOf(p)), hold = p.hold!, back = hold + BACK, age = since === undefined ? 99 : t - since, fall = Math.max(0, age - hold), gone = fallen(p, since, t), shake = age < hold ? Math.min(1, age / hold + 0.25) * 0.035 : 0
     g.visible = !gone || fall < 1.3
     g.position.set(p.u + Math.sin(t * 61) * shake, p.y - (gone ? 6.75 * fall * fall : 0), p.v + Math.cos(t * 53) * shake)
     g.rotation.set(gone ? fall * 0.7 : 0, p.ry, gone ? fall * 0.5 : 0)
-    g.scale.setScalar(!gone && age >= CRUMBLE.back ? Math.min(1, 0.4 + (age - CRUMBLE.back) * 2.5) : 1)
+    g.scale.setScalar(!gone && age >= back ? Math.min(1, 0.4 + (age - back) * 2.5) : 1)
   }
   /** Takes away what can be seen, and with it the memory it needs. */
   drop() {
@@ -547,6 +571,7 @@ export class Shaft {
     this.ticks = []
     this.moving = []
     this.hubs = []
+    this.loose = []
     this.beats = []
     this.beacons.clear()
     this.lamps.length = this.hums.length = 0
