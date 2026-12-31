@@ -17,6 +17,8 @@ export class Player {
   onStep: (running: boolean) => void = () => {}
   onJump: () => void = () => {}
   onBounce: () => void = () => {}
+  onLaunch: () => void = () => {}
+  onLift: () => void = () => {}
   onLand: (hard: number) => void = () => {}
   onFall: () => void = () => {}
   private keys = new Set<string>()
@@ -65,15 +67,16 @@ export class Player {
 
   update(dt: number, w: World) {
     const k = (...c: string[]) => (this.enabled && c.some(x => this.keys.has(x)) ? 1 : 0), b = this.body, x0 = this.pos.x, z0 = this.pos.z
-    const run = k('ShiftLeft', 'ShiftRight') === 1 && b.low < 0.5, carried = b.grounded ? b.on : null
+    const run = k('ShiftLeft', 'ShiftRight') === 1 && b.low < 0.5, carried = b.grounded ? b.on : null, lifted = b.draft
     b.step(dt, { f: k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown'), s: k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft'), yaw: this.yaw, run, jump: k('Space') === 1, press: this.enabled && this.press, creep: k('KeyC') === 1 }, w)
     this.press = false
     if (b.jumped) this.onJump()
     if (b.hit) { this.onLand(Math.min(1, b.hit / 9)); this.lag = -Math.min(0.2, b.hit * 0.028) }
-    if (b.bounced) this.onBounce()
+    if (b.bounced) (b.flung ? this.onLaunch : this.onBounce)()
+    if (b.draft && !lifted) this.onLift()
     if (b.climbed > 0) this.lag -= b.climbed // the eye follows a step up smoothly
     if (b.grounded && b.feet === 0 && !w.gaps.some(g => near(g, this.pos))) this.save(null)
-    if (b.feet < ABYSS && !this.falling) { this.falling = true; this.onFall() }
+    if (b.feet < (w.abyss ?? ABYSS) && !this.falling) { this.falling = true; this.onFall() }
 
     const moved = Math.hypot(this.pos.x - x0 - (carried?.dx ?? 0), this.pos.z - z0 - (carried?.dz ?? 0)), speed = dt > 0 ? moved / dt : 0, creep = b.low > 0.5, pace = run ? 2.3 : creep ? 1.0 : 1.55
     if (b.grounded) this.stride += moved

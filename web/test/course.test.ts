@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { BEAT, beatLeft, complete, makeCourse, padAt, pitOf, SHAFT_W, solids, THEMES } from '../src/plan/course'
+import { BEAT, beatLeft, complete, CRUMBLE, drafts, makeCourse, type Pad, type PadKind, padAt, pitOf, SHAFT_W, solids, THEMES, type Touched } from '../src/plan/course'
 import { Body, type Input, type World } from '../src/plan/motion'
 
 const names = ['kube-system', 'default', 'shop', 'a', 'kube-public', 'kube-node-lease', 'local-path-storage', 'k83ds', 'cert-manager', 'x'.repeat(63), ...Array.from({ length: 30 }, (_, i) => `team-${i}`)]
 const input = (i: Partial<Input>): Input => ({ f: 0, s: 0, yaw: Math.PI, run: false, jump: false, press: false, creep: false, ...i })
 const flat = { x: 0, y: 0, z: 0, ry: 0 }
 
-describe.each(THEMES)('%s courses', theme => {
+describe.each(THEMES.slice(0, 3))('%s courses', theme => {
   const courses = names.map(n => makeCourse(n, theme))
   it('can always be completed, in under a minute', () => {
     for (const c of courses) { const t = complete(c); expect(t, c.ns).not.toBeNull(); expect(t!).toBeGreaterThan(20); expect(t!).toBeLessThan(60) }
@@ -25,6 +25,81 @@ describe.each(THEMES)('%s courses', theme => {
   })
   it('depend only on the name', () => { for (const c of courses.slice(0, 5)) expect(makeCourse(c.ns, theme)).toEqual(c) })
   it('differ from each other', () => expect(new Set(courses.map(c => c.len)).size).toBe(courses.length))
+})
+
+// The huge halls, and the later visits to every kind, which borrow ideas from each other.
+describe.each([...THEMES.slice(3).map(t => [t, 'first', false] as const), ...THEMES.map(t => [t, 'later', true] as const)])('%s hall, %s visit', (theme, _, later) => {
+  it('can be completed, stays inside and has checkpoints', () => {
+    for (const ns of ['kube-system', 'shop', 'a', 'team-1']) {
+      const c = makeCourse(ns, theme, later), t = complete(c), rests = c.pads.filter(p => p.kind === 'rest').length
+      expect(t, ns).not.toBeNull()
+      expect(t!).toBeGreaterThan(20)
+      expect(t!).toBeLessThan(90)
+      expect(rests).toBeGreaterThan(0)
+      for (const p of c.pads) for (let s = 0; s < 12; s += 1) {
+        const a = padAt(p, s)
+        expect(Math.abs(a.u)).toBeLessThan(c.w / 2)
+        expect(a.v).toBeGreaterThan(0)
+        expect(a.v).toBeLessThan(c.len)
+      }
+      if (ns === 'a') expect(makeCourse(ns, theme, later)).toEqual(c)
+    }
+  }, 60_000)
+})
+
+describe('mechanics', () => {
+  const dt = 1 / 60
+  /** Stands on the first pad of a kind and waits. */
+  const wait = (kind: PadKind, theme: (typeof THEMES)[number], seconds: number, each: (b: Body, i: number, t: number, pads: Pad[], start: { u: number; v: number; y: number }) => void) => {
+    const c = ['kube-system', 'shop', 'a', 'team-1', 'team-2'].map(n => makeCourse(n, theme)).find(c => c.pads.some(p => p.kind === kind))!
+    const i = c.pads.findIndex(p => p.kind === kind), a = padAt(c.pads[i], 0), b = new Body({ x: a.u, z: a.v }), touched: Touched = new Map()
+    b.stand(a.y)
+    for (let t = 0; t < seconds; t += dt) {
+      b.step(dt, input({}), { walls: solids(c.pads, flat, t + dt, t, touched), posts: [], gaps: [pitOf(c, flat)], roof: 999, gravity: c.gravity, drafts: drafts(c.pads, flat) })
+      if (b.on?.pad === i && kind === 'crumble' && !touched.has(i)) touched.set(i, t)
+      each(b, i, t, c.pads, a)
+    }
+  }
+  it('stones hold for a moment, fall and come back', () => {
+    let held = 0
+    wait('crumble', 'relic', 3, (b, i, t) => { if (b.grounded && b.on?.pad === i) held = t })
+    expect(held).toBeGreaterThan(CRUMBLE.hold - 0.2)
+    expect(held).toBeLessThan(CRUMBLE.hold + 0.2)
+    const c = makeCourse('shop', 'relic'), i = c.pads.findIndex(p => p.kind === 'crumble'), there = (t: number) => solids(c.pads, flat, t, t, new Map([[i, 0]])).some(s => s.pad === i)
+    expect([there(1), there(CRUMBLE.hold + 0.5), there(CRUMBLE.back + 0.1)]).toEqual([true, false, true])
+  })
+  it('a draught lifts you well above its grating', () => {
+    let top = 0
+    wait('vent', 'foundry', 4, (b, _i, _t, _p, a) => { top = Math.max(top, b.feet - a.y) })
+    expect(top).toBeGreaterThan(4)
+  })
+  it('a launcher throws you onto the next platform without steering', () => {
+    let landed = -1, from = -1
+    wait('cannon', 'storm', 6, (b, i) => { from = i; if (landed < 0 && b.on && b.on.pad !== i) landed = b.on.pad! })
+    expect(landed).toBe(from + 1)
+  })
+  it('a belt moves whoever stands on it', () => {
+    let moved = 0
+    wait('belt', 'freight', 0.3, (b, _i, _t, _p, a) => { moved = Math.hypot(b.pos.x - a.u, b.pos.z - a.v) })
+    expect(moved).toBeGreaterThan(0.2)
+  })
+  it('a wheel carries its passenger round', () => {
+    let on = true
+    wait('wheel', 'orrery', 8, (b, i) => { on &&= b.grounded && b.on?.pad === i })
+    expect(on).toBe(true)
+  })
+  it('ice lets you slide on, other floors do not', () => {
+    const slide = (slip?: boolean) => {
+      const b = new Body({ x: 0, z: 0 }), w: World = { walls: [{ x: 0, z: 0, ry: 0, hx: 50, hz: 50, y0: 0, y1: 1, ...(slip === undefined ? {} : { slip }) }], posts: [], gaps: [], roof: 99 }
+      b.stand(1)
+      for (let t = 0; t < 1; t += dt) b.step(dt, input({ f: 1, run: true }), w)
+      const z = b.pos.z
+      for (let t = 0; t < 1; t += dt) b.step(dt, input({}), w)
+      return Math.abs(b.pos.z - z)
+    }
+    const c = makeCourse('shop', 'cryo'), ice = solids(c.pads, flat, 0).find(s => s.slip)!
+    expect(slide(ice.slip)).toBeGreaterThan(slide() * 2)
+  })
 })
 
 describe('platforms', () => {

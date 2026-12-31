@@ -1,7 +1,7 @@
 import type { Action } from './actions'
 import type { Card } from './describe'
 import type { ShipPlan } from './plan/ship'
-import { along, outline, shaftFrame } from './plan/path'
+import { outline, shaftFrame } from './plan/path'
 import { CORRIDOR_W, type Frame, LIFT, place, POWER, POWER_FRAME, TIERS, WALL } from './plan/ship'
 
 type Child = Node | string | null | false | undefined
@@ -176,7 +176,6 @@ export class UI {
     }
     const off = CORRIDOR_W / 2 + WALL, lift = { x: off, y: 0, z: LIFT.z, ry: Math.PI / 2 }
     const halls = corridor.map(c => svg('polygon', { class: 'hall', points: poly(c) }))
-    const bars = plan.path.flatMap(c => { const o = c.obstacle; return o ? [svg('polygon', { class: 'bar', points: poly([along(c, o.at, -2.5), along(c, o.at + o.len, -2.5), along(c, o.at + o.len, 2.5), along(c, o.at, 2.5)]) }, svg('title', {}, { gap: 'A gap to jump', crawl: 'A hole to creep through', climb: 'Cargo to climb' }[o.kind]))] : [] })
     const shafts = plan.path.flatMap(c => {
       if (!c.shaft) return []
       const f = shaftFrame(c), { w, len, pads, ns } = c.shaft.course, side = Math.sin(f.ry) + 0.001 < 0 && Math.cos(f.ry) < 0 ? -1 : 1, mid = place(f, side * (w / 2 + 1.5 + 6 * Math.abs(Math.sin(f.ry))), len / 2), time = times(ns)
@@ -187,7 +186,7 @@ export class UI {
     })
     const main = [...halls, ...shafts, room('bridge', { x: 0, y: 0, z: -WALL, ry: Math.PI }, 18, 16), room('power', POWER_FRAME, POWER.w, plan.powerDepth),
       svg('polygon', { class: 'hall', points: poly([place(lift, -1.6, 0), place(lift, 1.6, 0), place(lift, 1.6, 3.2), place(lift, -1.6, 3.2)]) }), svg('text', { class: 's', x: LIFT.z, y: -off - 1.2, 'font-size': 1.1 }, 'Lift'),
-      ...plan.rooms.map(r => room(`room:${r.ns}`, r.frame, TIERS[r.tier].w, TIERS[r.tier].d)), ...bars]
+      ...plan.rooms.map(r => room(`room:${r.ns}`, r.frame, TIERS[r.tier].w, TIERS[r.tier].d))]
     // The lowest deck is drawn on its own, beyond everything that is in its way.
     const lw = 26, lx = -17, under = Math.max(off + 7, ...seen.filter(p => p.x < lx + lw + 3).map(p => 4 - p.y))
     const lower = room('lower', { x: under, y: 0, z: lx + lw / 2, ry: Math.PI / 2 }, lw, 20)
@@ -197,8 +196,14 @@ export class UI {
       svg('path', { d: `M${LIFT.z} ${-off - 3.2} V${-under}`, stroke: '#ffffff40', 'stroke-width': 0.15, 'stroke-dasharray': '.6 .6' }), ...main, lower,
       svg('path', { d: 'M0 -1.9 L1.3 1.5 L0 .8 L-1.3 1.5Z', class: 'me', transform: `translate(${at.x} ${at.y}) rotate(${me.lower ? 180 : -90 - (me.yaw * 180) / Math.PI})` }))
     this.map.replaceChildren(
-      h('header', {}, h('div', {}, h('h2', {}, 'Deck plan'), h('p', {}, 'Choose a room to go there. ', h('i', { className: 'mark' }), 'Something to jump, climb or creep through', h('i', { className: 'mark ring' }), 'Parkour course with your best time')), h('button', { className: 'plain', onclick: () => this.on.closeMap() }, 'Close map')),
-      h('div', { className: 'scroll' }, s as unknown as Node))
+      h('header', {}, h('div', {}, h('h2', {}, 'Deck plan'), h('p', {}, 'Choose a room to go there. ', h('i', { className: 'mark' }), 'Parkour course with your best time')), h('button', { className: 'plain', onclick: () => this.on.closeMap() }, 'Close map')),
+      h('div', { className: 'deck' },
+        // The halls between the rooms are huge, so the drawing never shows all rooms at once. This list does.
+        h('nav', { ariaLabel: 'Rooms' }, ...['bridge', 'power', 'lower', ...plan.rooms.map(r => `room:${r.ns}`)].flatMap(id => {
+          const r = info.get(id), time = times(id.slice(5))
+          return r ? [h('button', { className: id === me.here ? 'here' : '', onclick: () => this.on.travel(id) }, h('i', { style: `background:${r.color}` }), h('b', {}, r.name), h('span', {}, r.note), id.startsWith('room:') && time ? h('em', { title: 'Your best time on the course to this room' }, time) : '')] : []
+        })),
+        h('div', { className: 'scroll' }, s as unknown as Node)))
     this.map.hidden = false
     this.map.querySelector('.me')?.scrollIntoView({ block: 'center', inline: 'center' })
   }

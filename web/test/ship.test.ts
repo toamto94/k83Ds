@@ -1,7 +1,8 @@
+import { THEMES } from '../src/plan/course'
 import { describe, expect, it } from 'vitest'
 import { Store } from '../src/data/store'
 import { demo } from '../src/data/demo'
-import { onSection, outline, overlap, roomOutline } from '../src/plan/path'
+import { outline, overlap, roomOutline } from '../src/plan/path'
 import { capacity, columnShift, MAX_SHIFT, place, ShipPlan, SlotBook, slotPosition, TIERS, unplace } from '../src/plan/ship'
 
 const load = (nodes = 4) => { const s = new Store(); demo(s, nodes); const p = new ShipPlan(); p.update(s); return { s, p } }
@@ -60,10 +61,11 @@ describe('ship plan', () => {
     expect(q.v).toBeCloseTo(4)
   })
 
-  it('leads to the first three rooms through a course each', () => {
+  it('leads to every room through a course, and never repeats a kind too soon', () => {
     const { s, p } = load()
-    expect(p.path.filter(c => c.shaft).map(c => c.shaft!.course.ns)).toEqual(p.rooms.slice(0, 3).map(r => r.ns))
-    expect(p.rooms.slice(0, 3).map(r => r.vibe)).toEqual(['hangar', 'garden', 'neon'])
+    expect(p.path.filter(c => c.shaft).map(c => c.shaft!.course.ns)).toEqual(p.rooms.map(r => r.ns))
+    expect(p.rooms.slice(0, 10).map(r => r.vibe)).toEqual(THEMES)
+    p.rooms.forEach((r, i) => { for (const q of p.rooms.slice(i + 1, i + 4)) expect(q.vibe).not.toBe(r.vibe) })
     const courses = p.rooms.map(r => r.course)
     s.apply({ del: { pods: [...s.data.pods.keys()].slice(0, 9) } })
     p.update(s)
@@ -85,17 +87,6 @@ describe('ship plan', () => {
     p.rooms.slice(1).forEach((r, i) => expect(r.vibe).not.toBe(p.rooms[i].vibe))
   })
 
-  it('keeps obstacles clear of doors and bends', () => {
-    for (const n of [1, 4, 12, 40]) load(n).p.path.forEach((c, i, all) => {
-      const o = c.obstacle
-      if (!o) return
-      for (const d of c.doors) expect(d.s - 1.4).toBeGreaterThan(o.at + o.len)
-      const corners = outline(all, i).map(([x, z]) => onSection(c, x, z).s)
-      expect(o.at).toBeGreaterThan(Math.max(corners[0], corners[3]))
-      expect(o.at + o.len).toBeLessThan(Math.min(corners[1], corners[2]))
-    })
-  })
-
   it('finds a place for sixty rooms of any size', () => {
     const s = new Store(), set = { namespaces: {} as Record<string, object>, workloads: {} as Record<string, object> }
     for (let i = 0; i < 60; i++) { set.namespaces[`ns-${i}`] = { name: `ns-${i}`, created: i }; set.workloads[`w${i}`] = { ns: `ns-${i}`, name: 'w', kind: 'Deployment', desired: (i * 37) % 90, ready: 0, created: i } }
@@ -104,7 +95,7 @@ describe('ship plan', () => {
     p.update(s)
     const rooms = p.rooms.map(r => roomOutline(r.frame, TIERS[r.tier].w, TIERS[r.tier].d)), halls = p.path.map((_, i) => outline(p.path, i, 2.7))
     rooms.forEach((a, i) => { for (const b of [...rooms.slice(i + 1), ...halls]) if (overlap(a, b)) throw new Error(`room ${i} overlaps`) })
-  })
+  }, 90_000)
 })
 
 describe('slots', () => {

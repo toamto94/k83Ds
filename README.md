@@ -30,15 +30,30 @@ If the cluster is empty, `kubectl apply -f examples/demo-workloads.yaml` adds a 
 
 The ship is broken, and the way to a namespace is part of the game.
 
-**Parkour courses** lead to the first three rooms, through tall shafts that are torn open to space. Each has its own idea: cargo platforms on cranes, mushrooms that throw you up, and tiles that come and go to a beat. A fall takes you back to the last checkpoint. The clock runs from the first jump, and the browser remembers your best times.
+**A parkour course leads to every room.** There are ten kinds, and each has its own place and its own idea:
 
-**The corridor** behind them has smaller obstacles: gaps to jump, cargo to climb and a duct to creep through.
+| Place | Idea |
+| --- | --- |
+| Cargo hall | Platforms swing on cranes |
+| Overgrown hall | Mushrooms throw you up |
+| Neon city | Tiles come and go to a beat |
+| Open space | Low gravity, with long jumps between the pieces of a broken ship |
+| Sunken temple | Stones crumble under your feet |
+| Great furnace | A climb on pistons and rising hot air |
+| Orrery | Platforms circle among the planets |
+| Ice chasm | Slippery floes |
+| Charge field | Launchers shoot you from tower to tower |
+| Freight yard | Conveyor belts |
 
-![The main corridor](docs/corridor.jpg)
+With more than ten namespaces the kinds come back, but then they borrow ideas from each other. A fall takes you back to the last checkpoint. The clock runs from the first jump, and the browser remembers your best times.
+
+![Broken rings of the ship in open space, with platforms between them](docs/space.jpg)
 
 Fast travel on the map leads around all of it.
 
 ![A course with mushrooms that throw you up](docs/course.jpg)
+
+![Launchers between glowing towers above a sea of clouds](docs/storm.jpg)
 
 Every course is generated from the name of its namespace, so it stays the same whatever the pods do. The generator plays each jump with the game's own movement code (`web/src/plan/course.ts`, `motion.ts`) and keeps only what can be reached.
 
@@ -49,7 +64,7 @@ Every course is generated from the name of its namespace, so it stays the same w
 | Cluster | The bridge, with a hologram in which pods circle their nodes |
 | Control plane | The lowest deck: the API server is the reactor, with etcd, the scheduler and the controller manager around it |
 | Node | A generator in the power hall. Its colour marks every engine it feeds |
-| Namespace | A room off the winding main corridor, in one of six looks |
+| Namespace | A room off the winding main corridor, in one of several looks |
 | Pod | An engine. Its rings are the containers, its speed is the CPU use |
 | Missing replica | An empty engine mount |
 | Service | A console below the window, with green lines to its pods |

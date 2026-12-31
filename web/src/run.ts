@@ -1,6 +1,7 @@
 // Keeps the time on a parkour course, remembers checkpoints and shows where a jump will end.
 import * as THREE from 'three'
 import type { Sound } from './audio'
+import type { PadKind } from './plan/course'
 import type { World } from './plan/motion'
 import { place } from './plan/ship'
 import type { Player } from './player'
@@ -10,6 +11,13 @@ import type { UI } from './ui'
 const KEY = 'k83ds-times'
 export const clock = (s: number) => `${Math.floor(s / 60)}:${(s % 60 < 10 ? '0' : '') + (Math.floor(s * 10) / 10 % 60).toFixed(1)}`
 
+/** What is new on a course, told at its start. */
+const IDEAS: [PadKind, string, string][] = [
+  ['wheel', 'Space', 'Ride the arms of a wheel, and leave on the far side'], ['cannon', 'Space', 'Launchers throw you to the next platform by themselves'],
+  ['ice', 'S', 'Ice is slippery. Walk back a little to stop'], ['belt', 'Shift', 'Belts carry you along or slow you down'],
+  ['vent', 'W', 'Let the air lift you, then leave at the top'], ['crumble', 'Shift', 'Stones with glowing cracks fall soon after you land'],
+]
+
 export class Run {
   /** The course the player started or has just finished. */
   shaft: Shaft | null = null
@@ -18,6 +26,9 @@ export class Run {
   private time = 0
   private falls = 0
   private jumps = 0
+  /** The platform the player stood on last. */
+  private last = 0
+  private beat = 0
   private times: Record<string, number>
   private ring: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>
 
@@ -34,12 +45,17 @@ export class Run {
 
   best(ns: string): string | null { const t = this.times[this.id(ns)]; return t ? clock(t) : null }
 
-  update(dt: number, here: Shaft | null, w: World) {
+  /** Where a fall on this course ends. */
+  abyss(here: Shaft) { return here.abyss(here === this.shaft ? this.last : 0) }
+  /** `beat` is the time that platforms go by. */
+  update(dt: number, here: Shaft | null, w: World, beat: number) {
+    this.beat = beat
     const { body } = this.player, spot = here && !body.grounded ? body.landing(w) : null
     this.ring.visible = !!spot
     if (spot) this.ring.position.set(spot.x, spot.y + 0.03, spot.z)
     const pad = here?.padOf(body.on) ?? null, last = here ? here.course.pads.length - 1 : 0
     if (here && body.bounced && pad !== null) here.spring(pad)
+    if (here && pad !== null && body.on) { this.last = pad; if (body.grounded && here.step(pad, this.beat)) this.sound.crack() }
     if (here && pad === 0 && body.grounded) this.begin(here)
     if (this.shaft && here === this.shaft && this.state !== 'done') {
       if (this.state === 'ready' && here.local(this.player.pos.x, this.player.pos.z).v > here.course.pads[0].v + here.course.pads[0].hv) this.state = 'running'
@@ -55,7 +71,14 @@ export class Run {
   }
 
   /** What to press, for somebody who stands at the start for the first time. */
-  hint() { return this.shaft && this.state === 'ready' && !this.jumps && Object.keys(this.times).length === 0 ? { key: 'Shift', text: 'Hold to run, then jump with Space at the edge' } : null }
+hint() {
+    const s = this.shaft
+    if (!s || this.state !== 'ready' || this.jumps) return null
+    if (Object.keys(this.times).length === 0) return { key: 'Shift', text: 'Hold to run, then jump with Space at the edge' }
+    if (this.best(s.course.ns)) return null
+    const pads = s.course.pads, idea = IDEAS.find(([kind]) => pads.some(p => p.kind === kind))
+    return s.course.gravity ? { key: 'Space', text: 'Gravity is weak here, so a jump carries you far' } : idea ? { key: idea[1], text: idea[2] } : null
+  }
 
   private begin(s: Shaft) {
     if (this.shaft !== s || this.state !== 'ready') { this.shaft = s; this.state = 'ready'; s.light(0) }
@@ -77,6 +100,7 @@ export class Run {
   restart() {
     const s = this.shaft
     if (!s) return
+    this.last = 0
     this.state = 'ready'
     this.begin(s)
     this.player.rescue()

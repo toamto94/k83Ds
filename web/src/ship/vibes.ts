@@ -64,6 +64,49 @@ const PIECES: Record<VibeName, Piece> = {
     k.box('glow', 0, 0.25, 0.3, len - 0.3, 0.012, 0.3, { color: st.second, k: 0.9 })
     return { depth: 0.52, top: 0.26 }
   },
+  void(k, len, st, r) { // suits and air tanks for work outside
+    k.box('metal', 0, 0.12, 0.27, len, 0.24, 0.54, { color: st.rib, bevel: 0.04 })
+    k.box('glow', 0, 0.25, 0.5, len - 0.2, 0.012, 0.03, { color: st.second, k: 2.4 })
+    for (let x = -len / 2 + 0.35; x < len / 2 - 0.2; x += 0.5) {
+      const h = 0.9 + Math.floor(r() * 2) * 0.35
+      k.cyl('coated', x, 0.24 + h / 2, 0.26, 0.17, h, { seg: 16, color: r() < 0.3 ? st.accent : 0xe4e8ec })
+      k.add('steel', new THREE.SphereGeometry(0.17, 16, 8), x, 0.24 + h, 0.26, { color: 0xb8c2ca })
+      k.cyl('steel', x, 0.34 + h + 0.1, 0.26, 0.04, 0.16, { seg: 8, color: 0x8a9298 })
+    }
+    return { depth: 0.54, top: 0.26 }
+  },
+  orrery(k, len, st, r) { // small planets on brass stands
+    k.box('coated', 0, 0.2, 0.27, len, 0.4, 0.54, { color: st.panel, bevel: 0.05 })
+    k.box('steel', 0, 0.41, 0.27, len, 0.03, 0.54, { color: 0xc89a4a, bevel: 0.01 })
+    for (let x = -len / 2 + 0.45; x < len / 2 - 0.3; x += 0.85) {
+      const rad = 0.12 + r() * 0.17, y = 0.95 + r() * 0.7
+      k.cyl('steel', x, (y + 0.4) / 2, 0.27, 0.018, y - 0.4, { seg: 8, color: 0xc89a4a })
+      k.add('coated', new THREE.SphereGeometry(rad, 20, 14), x, y, 0.27, { color: [0x4a7ab8, 0xb8643a, 0xd8c08a, 0x5a9a7a][Math.floor(r() * 4)] })
+      k.add('steel', new THREE.TorusGeometry(rad * 1.6, 0.012, 6, 36), x, y, 0.27, { rx: 1.2 + r() * 0.6, ry: r() * 0.6, color: 0xd8aa5a })
+    }
+    return { depth: 0.54, top: 0.42 }
+  },
+  storm(k, len, st, r) { // coils that hold a charge
+    k.box('metal', 0, 0.14, 0.27, len, 0.28, 0.54, { color: st.rib, bevel: 0.04 })
+    for (let x = -len / 2 + 0.45; x < len / 2 - 0.3; x += 0.8) {
+      const h = 0.9 + r() * 0.9
+      k.cyl('coated', x, 0.28 + h / 2, 0.27, 0.09, h, { seg: 12, color: 0xd8c8a8 })
+      for (let y = 0.4; y < 0.2 + h; y += 0.13) k.add('steel', new THREE.TorusGeometry(0.15, 0.022, 6, 20), x, y, 0.27, { rx: Math.PI / 2, color: 0xb8744a })
+      k.add('glow', new THREE.SphereGeometry(0.11, 16, 10), x, 0.36 + h, 0.27, { color: r() < 0.5 ? st.second : st.accent, k: 2.6 })
+    }
+    return { depth: 0.54, top: 0.3 }
+  },
+  freight(k, len, st, r) { // stacked containers
+    for (let y = 0; y < 2; y++) for (let x = -len / 2; x < len / 2 - 0.4;) {
+      const w = Math.min(len / 2 - x, 1 + r() * 0.5), c = [st.accent, 0xc9582a, 0x2f6fa8, 0x8a8a7a][Math.floor(r() * 4)]
+      if (!y || r() < 0.6) {
+        k.box('coated', x + w / 2, 0.36 + y * 0.72, 0.27, w - 0.05, 0.7, 0.52, { color: c, bevel: 0.03 })
+        for (let q = x + 0.12; q < x + w - 0.1; q += 0.14) k.box('coated', q, 0.36 + y * 0.72, 0.54, 0.06, 0.56, 0.02, { color: c, k: 0.8, bevel: 0.008 })
+      }
+      x += w
+    }
+    return { depth: 0.55, top: 0.72 }
+  },
   foundry(k, len, st, r) {
     for (const [y, z, rad] of [[0.24, 0.3, 0.22], [0.72, 0.18, 0.14], [2.5, 0.2, 0.17]]) {
       k.cyl('steel', 0, y, z, rad, len, { rz: Math.PI / 2, seg: 16, color: y > 1 ? 0xb8744a : 0x8a6a56 })

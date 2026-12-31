@@ -7,12 +7,11 @@ import { Kit } from '../gfx/kit'
 import type { Materials } from '../gfx/materials'
 import { Sign, text } from '../gfx/signs'
 import { rng } from '../plan/random'
-import { along, mitre, type ObstacleKind, onSection, outline, type Section, span } from '../plan/path'
+import { along, mitre, onSection, outline, type Section, span } from '../plan/path'
 import { CORRIDOR_H, CORRIDOR_W, DOOR, LIFT, LOWER_Y, POWER, POWER_FRAME, powerSlot, type ShipPlan, WALL } from '../plan/ship'
 import { Cell, TALL } from './cell'
 import { haze, LOOK, white } from './engine'
 import { CORRIDOR, css, HEALTH_COLOR, nodeColor } from './look'
-import { obstacle } from './obstacles'
 import { Shaft } from './shaft'
 import { ceiling, deck, lampSteps, shell, SHIP, type Style, wall } from './shell'
 
@@ -25,6 +24,7 @@ export class Corridor extends Cell {
   private shape: [number, number][][]
   private parts: THREE.Group[] = []
   readonly shafts: Shaft[] = []
+  private own: { lamps: Cell['lamps']; hums: Cell['hums'] }
   /** Shafts of an older corridor that did not change are taken over from `old`. */
   constructor(readonly path: Section[], mats: Materials, old: Shaft[] = []) {
     super('corridor', { x: 0, y: 0, z: 0, ry: 0 }, CORRIDOR_W, 0)
@@ -40,12 +40,16 @@ export class Corridor extends Cell {
       this.shafts.push(s)
       this.parts[i].add(s.group)
       this.floors.push(...s.floors)
-      this.lamps.push(...s.lamps)
-      this.hums.push(...s.hums)
       this.walls.push(...s.walls)
       this.gaps.push(s.pit)
     })
     this.group.add(this.lines)
+    this.own = { lamps: this.lamps, hums: this.hums }
+    this.collect()
+  }
+  private collect() {
+    this.lamps = [...this.own.lamps, ...this.shafts.flatMap(s => s.lamps)]
+    this.hums = [...this.own.hums, ...this.shafts.flatMap(s => s.hums)]
   }
 
   private section(c: Section, i: number, mats: Materials) {
@@ -66,7 +70,7 @@ export class Corridor extends Cell {
       }
     }
     // The straight part of deck and ceiling ends where the inner wall of a bend ends. A wedge fills the rest.
-    const l = mitre(path, i, -W), q = mitre(path, i, W), a = Math.max(l.from, q.from), b = Math.min(l.to, q.to), o = c.obstacle, runs = c.shaft ? [[a, c.shaft.at], [c.shaft.at + c.shaft.course.len, b]] : [[a, b]]
+    const l = mitre(path, i, -W), q = mitre(path, i, W), a = Math.max(l.from, q.from), b = Math.min(l.to, q.to), runs = c.shaft ? [[a, c.shaft.at], [c.shaft.at + c.shaft.course.len, b]] : [[a, b]]
     const roof = new Kit(), base = along(c, 0)
     roof.move(base.x, 0, base.z, c.th, () => { for (const [v0, v1] of runs) for (let v = v0; v < v1 - 0.01; v += 18) ceiling(roof, CORRIDOR_W, v, Math.min(v1, v + 18), H, { ...st, lower: new THREE.Color(st.lower).lerp(new THREE.Color(0x9aa3a8), 0.35) }, r) })
     // Beams hide the ends of the pipes at a bend.
@@ -80,13 +84,11 @@ export class Corridor extends Cell {
       this.floors.push(deck(mats, g, CORRIDOR_W, v0, v1, st.floor))
       part.add(g)
     }
-    if (o?.kind === 'gap') { floor(a, o.at); floor(o.at + o.len, b) } else for (const [v0, v1] of runs) floor(v0, v1)
+    for (const [v0, v1] of runs) floor(v0, v1)
     if (!last) this.wedge(mats, part, path[i + 1], b, st)
-    if (o) obstacle(this, part, mats, c, i)
 
-    // Lamps keep away from what blocks them.
-    const k = new Kit(), free = o && o.kind !== 'gap' ? [[a, o.at], [o.at + o.len, b]] : runs, spots: Parameters<typeof haze>[2] = [], arches: number[] = []
-    for (const [v0, v1] of free) {
+    const k = new Kit(), spots: Parameters<typeof haze>[2] = [], arches: number[] = []
+    for (const [v0, v1] of runs) {
       if (v1 - v0 < 1.4) continue
       const n = Math.max(1, Math.round((v1 - v0) / 5))
       for (let j = 0; j < n; j++) {
@@ -215,6 +217,21 @@ export class Corridor extends Cell {
     const far = (c: Section) => { const { s, off } = onSection(c, x, z); return Math.hypot(s - Math.max(0, Math.min(c.len, s)), off) }
     return this.path.reduce((best, c, i) => (far(c) < far(this.path[best]) ? i : best), 0)
   }
+  /**
+   * Has the shafts ready that somebody at x, z sees now or soon, and takes away those far behind.
+   * At most one is built at a time, a little in every frame, unless `now` is set.
+   */
+  prepare(x: number, z: number, now = false) {
+    const at = this.partAt(x, z), far = (s: Shaft) => Math.abs(this.path.findIndex(c => c.shaft?.course === s.course) - at - 0.1)
+    let changed = false
+    for (const s of this.shafts) if (s.built && far(s) > 3) { s.drop(); changed = true }
+    for (const s of this.shafts.filter(s => !s.built && far(s) < 2.5).sort((a, b) => far(a) - far(b))) {
+      const urgent = now ? far(s) < 1.5 : far(s) < 0.5
+      if (s.work(urgent ? 1e9 : 3)) changed = true
+      if (!urgent) break
+    }
+    if (changed) this.collect()
+  }
   /** False where the corridor is hidden, so that its doors can be left out, too. */
   shows(x: number, z: number) { return this.parts[this.partAt(x, z)].visible }
   /** Hides the parts behind the third bend, which nobody can see from x, z. */
@@ -226,16 +243,14 @@ export class Corridor extends Cell {
       if (i !== at && this.path[i].shaft) bends++
       if (this.path[i + step] && Math.abs(this.path[i + step].th - this.path[i].th) > 0.2) bends++
     }
+    // A hall is larger than the walls around it, so from outside only the closest one on each side may show.
+    const c = this.path[at], o = c.shaft && span(c), { s } = onSection(c, x, z), inside = o && this.shaftAt(x, z)
+    for (const q of this.shafts) {
+      const i = this.path.findIndex(p => p.shaft?.course === q.course)
+      q.group.visible = i === at || (!inside && (o && s > o.at + o.len ? i === at + 1 : i === at - 1 || (!o && i === at + 1)))
+    }
   }
 
-  /** The obstacle right ahead of a point, or null. */
-  obstacleNear(x: number, z: number): ObstacleKind | null {
-    for (const c of this.path) if (c.obstacle) {
-      const { s, off } = onSection(c, x, z), o = c.obstacle
-      if (Math.abs(off) < CORRIDOR_W / 2 && s > o.at - 2.6 && s < o.at + o.len + 2.6) return o.kind
-    }
-    return null
-  }
   /** The same distance along another corridor, for a player who stands in this one while it is rebuilt. */
   carry(x: number, z: number, to: Corridor) {
     let before = 0, best = { d: Infinity, s: 0, off: 0 }
