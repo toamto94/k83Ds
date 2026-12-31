@@ -187,7 +187,7 @@ export class Room extends Cell {
       if (p.health === 'failing') { this.broken++; sources.push(new THREE.Vector3(u, 2.0, v)) }
       if (p.health !== 'done') {
         const look = LOOK[p.health]
-        this.lamps.push({ pos: this.world(u - Math.sign(u) * 0.9, CORE_Y, v), color: new THREE.Color(look.color), power: 2.3 * look.glow, reach: 6, flicker: p.health === 'failing' ? () => (Math.random() > 0.35 ? 1 : 0.15) : undefined })
+        this.lamps.push({ pos: this.world(u - Math.sign(u) * 0.9, CORE_Y, v), color: new THREE.Color(look.color), power: 1.5 * look.glow, reach: 6, flicker: p.health === 'failing' ? () => (Math.random() > 0.35 ? 1 : 0.15) : undefined })
         this.staticHums.push({ pos, kind: p.health === 'failing' ? 'broken' : 'engine', level: () => 0.5 + load * 0.5, pitch: () => 0.8 + seed * 0.15 + load * 0.5 })
       }
     }

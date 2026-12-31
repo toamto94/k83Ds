@@ -1,5 +1,6 @@
 // A torn-open shaft with a parkour course. u runs across it, v along it, like in plan/course.ts.
 import * as THREE from 'three'
+import { airBox, type Haze, type Sun } from '../gfx/air'
 import { type Beam, beams, flowMaterial, gustMaterial, hazeMaterial, mistMaterial } from '../gfx/effects'
 import { NOTE_NAMES } from '../gfx/decals'
 import { Kit } from '../gfx/kit'
@@ -37,6 +38,8 @@ export class Shaft {
   built = false
   readonly title: string
   readonly fog: number
+  sun: Sun | null = null
+  readonly haze: Haze
   /** Crumbling stones that somebody stepped on. */
   private touched: Touched = new Map()
   private deepest: number
@@ -63,12 +66,16 @@ export class Shaft {
     this.deepest = c.vast ? deep : 11
     this.title = c.vast ? title : { hangar: 'Broken shaft', garden: 'Overgrown shaft', neon: 'Pulsing shaft' }[c.theme as string] ?? title
     this.fog = c.vast ? fog : 0.011
+    const { sun, sea, glow } = PLACE[c.theme]
+    this.haze = !c.vast ? { glow: 0.004 } : { glow, sea: sea && { color: new THREE.Color(sea.color ?? this.below).multiplyScalar(sea.light), top: sea.top, soft: sea.soft, thick: sea.thick } }
     this.key = Shaft.keyOf(section)
     this.height = Math.max(13, c.top + (c.vast ? 13 : 5))
     this.pit = pitOf(c, f)
     this.drafts = drafts(c.pads, f).map(d => ({ ...d, pad: d.pad + number * 1000 }))
     this.group.position.set(f.x, 0, f.z)
     this.group.rotation.y = f.ry
+    this.group.updateMatrixWorld(true)
+    if (c.vast && sun) this.sun = this.daylight(sun.way(W), sun.color, sun.power, 48)
     const wall = (u: number, v: number, hu: number, hv: number, y0 = -30, y1 = TALL) => this.walls.push({ ...place(f, u, v), ry: f.ry, hx: hu, hz: hv, y0, y1 })
     for (const s of [-1, 1]) wall(s * (W + 0.2), L / 2, 0.35, L / 2)
     for (const v of [-0.12, L + 0.12]) {
@@ -91,7 +98,7 @@ export class Shaft {
     if (!this.todo.length) {
       const r = rng(`shaft ${c.ns}`)
       if (c.vast) {
-        this.todo = scenery({ course: c, height: this.height, st: this.st, below: this.below, mats, group: this.group, r: rng(`scene ${c.ns}`), lamp: (...a) => this.lamp(...a), tick: fn => this.ticks.push(fn) })
+        this.todo = scenery({ course: c, height: this.height, st: this.st, below: this.below, mats, group: this.group, r: rng(`scene ${c.ns}`), lamp: (...a) => this.lamp(...a), tick: fn => this.ticks.push(fn), sun: (w, color, power) => { this.sun = this.daylight([w.x, w.y, w.z], color, power, 48) } })
         this.todo.push(() => { const k = new Kit(); this.mouths(k); k.build(mats, this.group) })
       } else this.todo = [() => this.hull(r), () => this.deep(r)]
       for (let i = 0; i < c.pads.length; i += 6) this.todo.push(() => { const still = new Kit(); c.pads.slice(i, i + 6).forEach((p, j) => this.pad(still, p, i + j, r)); still.build(mats, this.group) })
@@ -105,6 +112,8 @@ export class Shaft {
     if (this.built) this.light(this.reached)
     return true
   }
+
+  private daylight(way: readonly [number, number, number], color: THREE.ColorRepresentation, power: number, reach: number): Sun { return { way: new THREE.Vector3(...way).applyAxisAngle(new THREE.Vector3(0, 1, 0), this.frame.ry), color: new THREE.Color(color), power, reach, air: this.open ? undefined : airBox(this.group, this.course.w, -this.deepest, this.height, this.course.len) } }
 
   static keyOf(c: Section) { return [c.shaft!.course.ns, c.x, c.z, c.th, c.shaft!.at].join() }
   get gravity() { return this.course.gravity ?? GRAVITY }
@@ -135,7 +144,7 @@ export class Shaft {
     const holes: Hole[][] = [[], []]
     k.move(-W, 0, L, Math.PI / 2, () => cladding(k, cols, rows, st, r, 0.17, undefined, holes[0]))
     k.move(W, 0, 0, -Math.PI / 2, () => cladding(k, cols, rows, st, r, 0.17, undefined, holes[1]))
-    this.sun(holes[0].length > holes[1].length ? -1 : 1, holes)
+    this.sunbeams(holes[0].length > holes[1].length ? -1 : 1, holes)
     const ends = [0, W - MOUTH, W + MOUTH, W * 2], mouth = (i: number, j: number) => i === 1 && j === 2
     k.move(-W, 0, 0, 0, () => cladding(k, ends, rows, st, r, 0, mouth))
     k.move(W, 0, L, Math.PI, () => cladding(k, ends, rows, st, r, 0.1, mouth))
@@ -192,14 +201,15 @@ export class Shaft {
   }
 
   /** The sun stands on one side and shines through the holes there. */
-  private sun(side: 1 | -1, holes: Hole[][]) {
+  private sunbeams(side: 1 | -1, holes: Hole[][]) {
     const L = this.course.len, W = this.course.w / 2, list: Beam[] = [], warm = new THREE.Color(0xffdfb4)
     for (const h of holes[side > 0 ? 1 : 0].slice(0, 5)) {
       const v = side > 0 ? h.x : L - h.x, along = new THREE.Vector3(-side * W * 1.7, -W * 0.95, W * 0.4)
       list.push({ from: new THREE.Vector3(side * (W - 0.1), h.y, v), along, rx: h.w * 0.36, ry: h.h * 0.36, side: new THREE.Vector3(0, 0, 1), color: warm.clone().multiplyScalar(0.2) })
       this.lamp(side * W * 0.1, h.y - W * 0.5, v + W * 0.2, 0xffdfb4, 42, 15)
     }
-    if (list.length) this.group.add(beams(list, this.mats.time))
+    this.sun = this.daylight([-side * W * 1.7, -W * 0.95, W * 0.4], warm, this.course.theme === 'neon' ? 5 : 11, 34)
+    if (list.length) this.group.add(beams(list, this.mats))
   }
 
   /** What lies below: wreckage, light and mist. Nobody lands there. */
@@ -356,7 +366,7 @@ export class Shaft {
       edge(k, st.second ?? st.light, 3)
       arrow(k, 0.4)
       if (open && theme !== 'neon') hold(k, 0)
-      else if (p.swing?.y) k.cyl(theme === 'relic' ? 'coated' : 'steel', 0, -0.4 - (DEEP + p.y) / 2, 0, 0.22, DEEP + p.y, { seg: 16, color: theme === 'relic' ? st.panel : 0xa8b0b5 })
+      else if (p.swing?.y) k.cyl(theme === 'relic' ? 'stone' : 'steel', 0, -0.4 - (DEEP + p.y) / 2, 0, 0.22, DEEP + p.y, { seg: 16, color: theme === 'relic' ? st.panel : 0xa8b0b5 })
       else {
         for (const x of [-1, 1]) for (const z of [-1, 1]) k.tube('steel', [[x * (p.hu - 0.1), 0, z * (p.hv - 0.1)], [x * 0.1, 3.6, z * 0.1]], 0.022, { seg: 1, color: 0x8a9298 })
         k.box('coated', 0, 3.75, 0, 0.5, 0.4, 0.5, { color: YELLOW, bevel: 0.05 })
@@ -377,14 +387,14 @@ export class Shaft {
   /** A block of old stone. */
   private rock(k: Kit, p: Pad, r: R) {
     const { st } = this, cut = (r() - 0.5) * p.hu * 0.8
-    for (const [a, b] of [[-p.hu, cut], [cut, p.hu]]) k.box('coated', (a + b) / 2, -0.24, 0, b - a - 0.02, 0.48, p.hv * 2, { color: st.panel, k: 0.75 + r() * 0.35, bevel: 0.06 })
-    for (let j = 0; j < 4; j++) k.box('coated', (r() - 0.5) * p.hu, -0.6 - r() * 0.2, (r() - 0.5) * p.hv, p.hu * (0.5 + r() * 0.6), 0.4, p.hv * (0.5 + r() * 0.6), { color: st.panel, k: 0.6, ry: r(), rx: (r() - 0.5) * 0.3, bevel: 0.05 })
+    for (const [a, b] of [[-p.hu, cut], [cut, p.hu]]) k.box('stone', (a + b) / 2, -0.24, 0, b - a - 0.02, 0.48, p.hv * 2, { color: st.panel, k: 0.75 + r() * 0.35, bevel: 0.06 })
+    for (let j = 0; j < 4; j++) k.box('stone', (r() - 0.5) * p.hu, -0.6 - r() * 0.2, (r() - 0.5) * p.hv, p.hu * (0.5 + r() * 0.6), 0.4, p.hv * (0.5 + r() * 0.6), { color: st.panel, k: 0.6, ry: r(), rx: (r() - 0.5) * 0.3, bevel: 0.05 })
   }
   /** A slab of ice with a cold light in it. */
   private frozen(k: Kit, p: Pad, r: R) {
-    k.box('coated', 0, -0.12, 0, p.hu * 2, 0.24, p.hv * 2, { color: 0xcfeafa, bevel: 0.07 })
+    k.box('ice', 0, -0.12, 0, p.hu * 2, 0.24, p.hv * 2, { color: 0xcfeafa, bevel: 0.07 })
     k.box('glow', 0, -0.27, 0, p.hu * 2 - 0.3, 0.06, p.hv * 2 - 0.3, { color: this.st.second, k: 1.6 })
-    for (let j = 0; j < 9; j++) { const l = 0.4 + r() * 1.5; k.add('coated', new THREE.CylinderGeometry(0.16 + r() * 0.12, 0.005, l, 5), (r() - 0.5) * p.hu * 1.6, -0.28 - l / 2, (r() - 0.5) * p.hv * 1.6, { color: r() < 0.6 ? 0xd8f0ff : 0x9fd8f8 }) }
+    for (let j = 0; j < 9; j++) { const l = 0.4 + r() * 1.5; k.add('ice', new THREE.CylinderGeometry(0.16 + r() * 0.12, 0.005, l, 5), (r() - 0.5) * p.hu * 1.6, -0.28 - l / 2, (r() - 0.5) * p.hv * 1.6, { color: r() < 0.6 ? 0xd8f0ff : 0x9fd8f8 }) }
   }
   /** A grille with a column of air above it. */
   private vent(still: Kit, p: Pad) {
@@ -530,7 +540,7 @@ export class Shaft {
         m.geometry?.dispose()
         const mat = m.material as THREE.Material & { map?: THREE.Texture }
         if (mat?.map instanceof THREE.CanvasTexture) mat.map.dispose()
-        if (mat instanceof THREE.ShaderMaterial || mat instanceof THREE.MeshBasicMaterial && !Object.values(this.mats).includes(mat)) mat.dispose()
+        if ((mat instanceof THREE.ShaderMaterial || mat instanceof THREE.MeshBasicMaterial) && !Object.values(this.mats).includes(mat)) mat.dispose()
       })
     }
     this.todo = []

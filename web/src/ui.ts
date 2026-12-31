@@ -23,7 +23,7 @@ function svg(tag: string, attrs: Record<string, string | number>, ...kids: Child
   return e
 }
 
-export interface Settings { quality: 'auto' | 'low' | 'medium' | 'high'; volume: number; music: number; sensitivity: number; fps: boolean; code: string }
+export interface Settings { quality: 'auto' | 'low' | 'medium' | 'high' | 'ultra'; volume: number; music: number; sensitivity: number; fps: boolean; code: string }
 export interface MapRoom { id: string; name: string; note: string; color: string }
 export interface Handlers { play: () => void; travel: (id: string) => void; closeMap: () => void; closeSite: () => void; settings: (s: Settings) => void }
 
@@ -62,7 +62,7 @@ export class UI {
 
   private rate = h('div', { className: 'rate', hidden: true })
   constructor(root: HTMLElement, private on: Handlers, s: Settings) {
-    const quality = h('select', { id: 'quality', onchange: () => push() }, ...(['auto', 'low', 'medium', 'high'] as const).map(q => h('option', { value: q, selected: q === s.quality }, { auto: 'Automatic', low: 'Low', medium: 'Medium', high: 'High' }[q])))
+    const quality = h('select', { id: 'quality', onchange: () => push() }, ...(['auto', 'low', 'medium', 'high', 'ultra'] as const).map(q => h('option', { value: q, selected: q === s.quality }, { auto: 'Automatic', low: 'Low', medium: 'Medium', high: 'High', ultra: 'Ultra' }[q])))
     const range = (id: string, value: number, min: number, max: number) => h('input', { id, type: 'range', min, max, step: 0.05, value, oninput: () => push() })
     const volume = range('volume', s.volume, 0, 1), music = range('music', s.music, 0, 1), fps = h('input', { id: 'fps', type: 'checkbox', checked: s.fps, onchange: () => push() }), sens = range('sens', s.sensitivity, 0.3, 2.5)
     this.code.value = s.code

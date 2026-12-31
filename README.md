@@ -132,4 +132,5 @@ cd web && npm install && npm run dev               # the game, with live reload
 - `server/`: Go. Informers keep a copy of the cluster, `internal/world` turns it into a small model, `internal/hub` streams changes to browsers, `internal/act` carries out actions.
 - `web/src/plan/`: the deck plan, computed from the model. `path.ts` bends the corridor and finds room for every namespace. Pure functions, covered by tests.
 - `web/src/ship/`: what stands on the decks. A new look for rooms needs an entry in `VIBES`, in `look.ts` and in `vibes.ts`. `web/src/gfx/`: materials, effects and rendering with three.js. `web/src/sound/`: how sounds are computed and how the music is written.
+- Light: every place is lit by a picture of itself (`gfx/probe.ts`), by sunlight that falls through windows and holes (`Lights.shine`), and by air that glows around lamps (`gfx/air.ts`). The quality levels are in `gfx/pipeline.ts`. Automatic starts at Ultra and steps down when the frame rate drops.
 - All geometry, textures and sounds are generated in code. There are no asset files apart from the font.

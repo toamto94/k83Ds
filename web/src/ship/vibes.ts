@@ -29,20 +29,20 @@ const PIECES: Record<VibeName, Piece> = {
     k.box('coated', 0, 0.22, 0.27, len, 0.44, 0.52, { color: st.panel, bevel: 0.05 })
     k.box('rubber', 0, 0.442, 0.27, len - 0.12, 0.02, 0.4, { color: 0x2a1d14, bevel: 0 })
     k.box('glow', 0, 0.06, 0.535, len - 0.2, 0.02, 0.012, { color: st.second, k: 1.6 })
-    foliage(k, 0, 0.44, 0.24, len / 2 - 0.2, 0.14, 1.0, Math.round(len * 22), r)
+    foliage(k, 0, 0.44, 0.24, len / 2 - 0.2, 0.14, 1.0, Math.round(len * 14), r)
     for (let x = -len / 2 + 0.5; x < len / 2 - 0.3; x += 0.9 + r() * 0.6) { // young trees
       const h = 1.5 + r() * 0.9
       k.tube('coated', [[x, 0.4, 0.24], [x + (r() - 0.5) * 0.2, 0.4 + h / 2, 0.3], [x + (r() - 0.5) * 0.4, 0.4 + h, 0.34]], 0.03, { color: 0x6a5236, seg: 6 })
-      foliage(k, x, 0.2 + h, 0.32, 0.16, 0.08, 0.6, 26, r)
+      k.leaves(x, 0.45 + h, 0.34, 0.3, 0.9, 16, r, { color: 0x6fae52, sway: { at: 0.4, up: true } })
     }
     return { depth: 0.55, top: 0.46 }
   },
   relic(k, len, st, r) {
-    k.box('coated', 0, 0.15, 0.27, len, 0.3, 0.54, { color: st.panel, k: 0.8, bevel: 0.04 })
+    k.box('stone', 0, 0.15, 0.27, len, 0.3, 0.54, { color: st.panel, k: 0.8, bevel: 0.04 })
     for (let x = -len / 2 + 0.6; x < len / 2 - 0.3; x += 1.3) { // standing stones, none of them straight
       const h = 1.7 + r() * 1.5, rz = (r() - 0.5) * 0.3
       k.at(new THREE.Matrix4().makeTranslation(x, 0.28, 0.26).multiply(new THREE.Matrix4().makeRotationZ(rz)), () => {
-        k.cyl('coated', 0, h / 2, 0, 0.3, h, { r2: 0.17, seg: 4, ry: Math.PI / 4, color: st.panel, k: 0.6 + r() * 0.3 })
+        k.cyl('stone', 0, h / 2, 0, 0.3, h, { r2: 0.17, seg: 4, ry: Math.PI / 4, color: st.panel, k: 0.6 + r() * 0.3 })
         for (let y = 0.4; y < h - 0.3; y += 0.24) k.box('glow', (r() - 0.5) * 0.1, y, 0.215 - (y / h) * 0.09, 0.05 + r() * 0.12, 0.022, 0.02, { color: st.second, k: 2.6 })
       })
     }
@@ -59,7 +59,7 @@ const PIECES: Record<VibeName, Piece> = {
     k.box('metal', 0, 0.12, 0.26, len, 0.24, 0.52, { color: st.rib, bevel: 0.04 })
     for (let i = 0; i < len * 5; i++) { // ice that grew out of the wall
       const l = 0.35 + r() * r() * 1.7
-      k.cyl('steel', (r() - 0.5) * (len - 0.4), 0.2 + l / 2, 0.1 + r() * 0.24, 0.07 + r() * 0.07, l, { r2: 0.004, seg: 5, rx: r() * 0.35, rz: (r() - 0.5) * 0.9, color: i % 3 ? 0xd8f0ff : 0x8fd0f4 })
+      k.cyl('ice', (r() - 0.5) * (len - 0.4), 0.2 + l / 2, 0.1 + r() * 0.24, 0.07 + r() * 0.07, l, { r2: 0.004, seg: 5, rx: r() * 0.35, rz: (r() - 0.5) * 0.9, color: i % 3 ? 0xd8f0ff : 0x8fd0f4 })
     }
     k.box('glow', 0, 0.25, 0.3, len - 0.3, 0.012, 0.3, { color: st.second, k: 0.9 })
     return { depth: 0.52, top: 0.26 }
@@ -144,7 +144,7 @@ export function dress(room: Room, mats: Materials, name: VibeName, st: Style, r:
   }
   if (name === 'relic') for (let i = 0, n = Math.max(1, Math.round(d / 14)); i < n; i++) { // stones that hang in the air
     const z = d * ((i + 0.5) / n) + (r() - 0.5) * 2, y = h - 1.35, phase = r() * 6, g = spin(0, y, z, 'y', 0.12, q => {
-      for (let j = 0; j < 9; j++) { const a = (j * Math.PI * 2) / 9, l = 0.3 + r() * 0.35; q.box('coated', Math.cos(a) * 1.35, (r() - 0.5) * 0.35, Math.sin(a) * 1.35, 0.3, l, 0.42, { ry: -a, rz: (r() - 0.5) * 0.7, color: st.panel, k: 0.7, bevel: 0.05 }) }
+      for (let j = 0; j < 9; j++) { const a = (j * Math.PI * 2) / 9, l = 0.3 + r() * 0.35; q.box('stone', Math.cos(a) * 1.35, (r() - 0.5) * 0.35, Math.sin(a) * 1.35, 0.3, l, 0.42, { ry: -a, rz: (r() - 0.5) * 0.7, color: st.panel, k: 0.7, bevel: 0.05 }) }
       q.add('glow', new THREE.OctahedronGeometry(0.16, 0), 0, 0, 0, { color: st.second, k: 4 })
     })
     ticks.push((_, t) => { g.position.y = y + Math.sin(t * 0.5 + phase) * 0.09 })

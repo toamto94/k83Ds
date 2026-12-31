@@ -37,11 +37,11 @@ export class Kit {
 
   add(mat: Mat, geo: THREE.BufferGeometry, x = 0, y = 0, z = 0, o: Put = {}, size?: [number, number, number]) {
     const g = geo.index ? geo.toNonIndexed() : geo.clone()
-    g.userData.wrapped = mat === 'decal' || wrap(geo, g)
+    g.userData.wrapped = mat === 'decal' || mat === 'leaf' || wrap(geo, g)
     geo.dispose()
     // Where each corner lies in its box, and how large the box is. The materials wear the edges with it.
     const count = g.attributes.position.count, inBox = new Int16Array(count * 4), half = new Int16Array(count * 4)
-    if (mat !== 'glow') {
+    if (mat !== 'glow' && mat !== 'melt') {
       const p = g.attributes.position, h = size && Math.max(...size) < RANGE * 2 ? size.map(s => short(s / 2)) : [32767, 32767, 32767]
       for (let i = 0; i < count; i++) {
         if (size) { inBox[i * 4] = short(p.getX(i)); inBox[i * 4 + 1] = short(p.getY(i)); inBox[i * 4 + 2] = short(p.getZ(i)) }
@@ -64,7 +64,7 @@ export class Kit {
   /** A box with softened edges, given by its centre and size. */
   box(mat: Mat, x: number, y: number, z: number, w: number, h: number, d: number, o: Put & { bevel?: number } = {}) {
     const bevel = Math.min(o.bevel ?? 0.015, w * 0.45, h * 0.45, d * 0.45)
-    this.add(mat, bevel > 0.002 && mat !== 'glow' ? new RoundedBoxGeometry(w, h, d, 1, bevel) : new THREE.BoxGeometry(w, h, d), x, y, z, o, [w, h, d])
+    this.add(mat, bevel > 0.002 && mat !== 'glow' && mat !== 'melt' ? new RoundedBoxGeometry(w, h, d, 1, bevel) : new THREE.BoxGeometry(w, h, d), x, y, z, o, [w, h, d])
   }
   cyl(mat: Mat, x: number, y: number, z: number, r: number, h: number, o: Put & { r2?: number; seg?: number } = {}) {
     this.add(mat, new THREE.CylinderGeometry(o.r2 ?? r, r, h, o.seg ?? 16), x, y, z, o)
@@ -81,6 +81,19 @@ export class Kit {
     this.add('decal', g, x, y, z, o)
   }
 
+  /** A ball of twigs full of leaves, `rad` wide. Every card is lit as a part of the ball. */
+  leaves(x: number, y: number, z: number, rad: number, flat: number, n: number, r: () => number, o: Put = {}) {
+    for (let i = 0; i < n; i++) {
+      const g = new THREE.PlaneGeometry(rad * (0.9 + r() * 0.5), rad * (0.9 + r() * 0.5)), uv = g.attributes.uv, a = r() * 6.283, h = r() * 2 - 1, w = Math.sqrt(1 - h * h), d = 0.45 + r() * 0.5
+      const out = new THREE.Vector3(Math.cos(a) * w, h, Math.sin(a) * w), at = out.clone().multiplyScalar(rad * d)
+      for (let j = 0; j < 4; j++) uv.setX(j, uv.getX(j) * 0.5)
+      g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), out.clone().add(new THREE.Vector3(r() - 0.5, r() * 0.8, r() - 0.5).multiplyScalar(1.3)).normalize()))
+      g.translate(at.x, at.y * flat, at.z)
+      const p = g.attributes.position, nor = g.attributes.normal
+      for (let j = 0; j < 4; j++) { const q = new THREE.Vector3(p.getX(j), p.getY(j) / flat + rad * 0.35, p.getZ(j)).normalize(); nor.setXYZ(j, q.x, q.y, q.z) }
+      this.add('leaf', g, x, y, z, { ...o, k: (o.k ?? 1) * (0.55 + 0.45 * d + h * 0.2) })
+    }
+  }
   geometry(mat: Mat): THREE.BufferGeometry | null {
     const list = this.parts.get(mat)
     return list ? join(list) : null
@@ -89,8 +102,8 @@ export class Kit {
     const out: THREE.Mesh[] = []
     for (const [mat, list] of this.parts) {
       const m = new THREE.Mesh(join(list), mats[mat])
-      m.castShadow = shadow && mat !== 'glow' && mat !== 'decal'
-      m.receiveShadow = mat !== 'glow'
+      m.castShadow = shadow && mat !== 'glow' && mat !== 'melt' && mat !== 'decal'
+      m.receiveShadow = mat !== 'glow' && mat !== 'melt'
       m.matrixAutoUpdate = false
       if (mat === 'decal') m.layers.set(NEAR)
       into.add(m)
