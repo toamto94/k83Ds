@@ -45,6 +45,8 @@ The ship is broken, and the way to a namespace is part of the game.
 | Charge field | Launchers shoot you from tower to tower |
 | Freight yard | Conveyor belts |
 
+Most courses mix slower parts with stretches that you can run through without stopping. Platforms with an amber frame belong to those: they fall soon after you land.
+
 With more than ten namespaces the kinds come back, but then they borrow ideas from each other. A fall takes you back to the last checkpoint. The clock runs from the first jump, and the browser remembers your best times.
 
 ![Broken rings of the ship in open space, with platforms between them](docs/space.jpg)
