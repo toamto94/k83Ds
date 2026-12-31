@@ -22,6 +22,8 @@ export class Sound {
   private out!: GainNode
   private wet!: GainNode
   private tune!: GainNode
+  private far!: GainNode
+  private bus: GainNode | null = null
   private noise!: AudioBuffer
   private motors!: Record<Motor, AudioBuffer>
   private made = new Map<string, AudioBuffer>()
@@ -55,9 +57,18 @@ export class Sound {
       this.wet.connect(verb).connect(gain).connect(this.out)
       this.rooms.push({ verb, gain })
     }
-    this.tune = new GainNode(c, { gain: this.music * 2.4 })
-    this.tune.connect(this.out)
-    this.tune.connect(new GainNode(c, { gain: 0.5 })).connect(this.wet)
+    this.tune = new GainNode(c, { gain: this.music * 1.3 })
+    // The thump of a step lies below 100 Hz and its body around 250 Hz. The music makes room there.
+    const clear = new BiquadFilterNode(c, { type: 'peaking', frequency: 250, Q: 0.7, gain: -7 })
+    this.tune.connect(new BiquadFilterNode(c, { type: 'highpass', frequency: 62, Q: 0.5 })).connect(clear).connect(this.out)
+    // Its own space, far larger than any room: an echo that wanders from side to side, and a long tail.
+    const far = new ConvolverNode(c, { buffer: this.buffer(echo(c.sampleRate, 6.5, 40, 0.35, 0), echo(c.sampleRate, 6.5, 40, 0.35, 1)) })
+    this.far = new GainNode(c)
+    const back = new GainNode(c, { gain: 0.5 }), left = new DelayNode(c, { delayTime: BAR * 0.375 }), right = new DelayNode(c, { delayTime: BAR * 0.375 })
+    this.far.connect(far).connect(new GainNode(c, { gain: 0.9 })).connect(this.tune)
+    this.far.connect(left).connect(new BiquadFilterNode(c, { type: 'lowpass', frequency: 1500 })).connect(right).connect(back).connect(left)
+    left.connect(new StereoPannerNode(c, { pan: -0.7 })).connect(new GainNode(c, { gain: 0.4 })).connect(this.tune)
+    right.connect(new StereoPannerNode(c, { pan: 0.7 })).connect(new GainNode(c, { gain: 0.4 })).connect(this.tune)
     this.motors = Object.fromEntries((Object.keys(MOTOR_LEVEL) as Motor[]).map(k => [k, this.buffer(motor(c.sampleRate, k))])) as Record<Motor, AudioBuffer>
     this.ambience()
     for (let i = 0; i < VOICES; i++) {
@@ -74,7 +85,7 @@ export class Sound {
     this.music = music
     if (!this.ctx) return
     this.out.gain.setTargetAtTime(v, this.ctx.currentTime, 0.05)
-    this.tune.gain.setTargetAtTime(music * 2.4, this.ctx.currentTime, 0.05)
+    this.tune.gain.setTargetAtTime(music * 1.3, this.ctx.currentTime, 0.05)
   }
   suspend() { void this.ctx?.suspend() }
 
@@ -160,7 +171,14 @@ export class Sound {
 
   /** Chooses the music. `drive` is 1 on a course and 0 elsewhere. */
   setSong(name: VibeName, drive: number) {
-    if (name !== this.song) { this.song = name; this.count = 0 }
+    if (name !== this.song) {
+      this.song = name
+      this.count = 0
+      // What still sounds from the last place sinks away.
+      const old = this.bus
+      if (old) { old.gain.setTargetAtTime(0, this.ctx!.currentTime, 1.6); setTimeout(() => old.disconnect(), 12000) }
+      this.bus = null
+    }
     this.drive = drive
   }
   private play() {
@@ -168,62 +186,42 @@ export class Sound {
     if (!this.song || this.music < 0.01) return
     if (this.nextBar < t - 0.2) this.nextBar = t + 0.1
     if (t < this.nextBar - 0.25) return
-    for (const n of bar(this.song, this.count, this.drive, Math.random)) this.note(n, Math.max(t, this.nextBar + n.at), SONGS[this.song].bright)
+    for (const n of bar(this.song, this.count, this.drive)) this.note(n, Math.max(t, this.nextBar + n.at), SONGS[this.song].bright)
     this.count++
     this.nextBar += BAR
   }
   private note(n: Note, t: number, bright: number) {
-    const c = this.ctx!, f = 440 * Math.pow(2, (n.pitch - 69) / 12), g = new GainNode(c, { gain: 0 })
-    g.connect(this.tune)
-    if (n.voice === 'bell') {
-      const s = new AudioBufferSourceNode(c, { buffer: this.take('bell', bell), playbackRate: f / 220 })
-      g.gain.setValueAtTime(n.loud * 0.3, t)
-      s.connect(new BiquadFilterNode(c, { type: 'lowpass', frequency: 900 + bright * 3600 })).connect(g)
-      s.start(t)
+    const c = this.ctx!, f = 440 * Math.pow(2, (n.pitch - 69) / 12), g = new GainNode(c, { gain: 0 }), end = t + n.len
+    if (!this.bus) { this.bus = new GainNode(c); this.bus.connect(this.tune); this.bus.connect(this.far) }
+    /** Up, then down, both without a corner that could be heard as a beat. */
+    const swell = (top: number, rise: number) => {
+      const up = Float32Array.from({ length: 33 }, (_, i) => top * (0.5 - 0.5 * Math.cos((i / 32) * Math.PI))), down = Float32Array.from(up).reverse()
+      g.gain.setValueCurveAtTime(up, t, n.len * rise)
+      g.gain.setValueCurveAtTime(down, t + n.len * rise + 0.001, n.len * (1 - rise) - 0.002)
+    }
+    const osc = (type: OscillatorType, frequency: number, detune: number, to: AudioNode) => { const o = new OscillatorNode(c, { type, frequency, detune }); o.connect(to); o.start(t); o.stop(end); return o }
+    const slow = (hz: number, depth: number, to: AudioParam) => { const d = new GainNode(c, { gain: depth }); d.connect(to); osc('sine', hz, 0, d) }
+    g.connect(this.bus)
+    if (n.voice === 'glass') { // two tones that beat against each other, with a faint overtone
+      swell(n.loud * 0.05, 0.22)
+      for (const cents of [-5, 4]) slow(0.13 + Math.random() * 0.1, 5, osc('sine', f, cents, g).detune)
+      const over = new GainNode(c, { gain: 0.05 + bright * 0.16 })
+      over.connect(g)
+      osc('sine', f * 3.003, 0, over)
       return
     }
-    if (n.voice === 'hat') {
-      const s = new AudioBufferSourceNode(c, { buffer: this.noise })
-      g.gain.setValueAtTime(n.loud * 0.05 * (0.5 + bright), t)
-      g.gain.exponentialRampToValueAtTime(0.0001, t + n.len)
-      s.connect(new BiquadFilterNode(c, { type: 'highpass', frequency: 7000 })).connect(g)
-      s.start(t, Math.random() * 2, n.len + 0.02)
+    if (n.voice === 'choir') { // a voice without words: three resonances of an open "ah"
+      swell(n.loud * 0.07, 0.45)
+      const mouth = new GainNode(c)
+      for (const [hz, a] of [[620, 1], [1080, 0.5], [2500, 0.12 + bright * 0.1]]) mouth.connect(new BiquadFilterNode(c, { type: 'bandpass', frequency: hz, Q: 7 })).connect(new GainNode(c, { gain: a })).connect(g)
+      for (const cents of [-11, 2, 9]) slow(4.1 + Math.random(), 7, osc('sawtooth', f, cents, mouth).detune)
       return
     }
-    if (n.voice === 'kick') {
-      const o = new OscillatorNode(c, { frequency: 120 })
-      o.frequency.setValueAtTime(120, t)
-      o.frequency.exponentialRampToValueAtTime(44, t + 0.09)
-      g.gain.setValueAtTime(n.loud * 0.34, t)
-      g.gain.exponentialRampToValueAtTime(0.0001, t + n.len)
-      o.connect(g)
-      o.start(t)
-      o.stop(t + n.len + 0.02)
-      return
-    }
-    const pad = n.voice === 'pad', soft = new BiquadFilterNode(c, { type: 'lowpass', frequency: pad ? 260 + bright * 500 : 520, Q: pad ? 0.3 : 3 })
-    if (pad) {
-      soft.frequency.setValueAtTime(240 + bright * 300, t)
-      soft.frequency.linearRampToValueAtTime(320 + bright * 1000, t + n.len * 0.5)
-      soft.frequency.linearRampToValueAtTime(240 + bright * 300, t + n.len)
-      g.gain.setValueAtTime(0, t)
-      g.gain.linearRampToValueAtTime(n.loud * 0.055, t + n.len * 0.35)
-      g.gain.setValueAtTime(n.loud * 0.055, t + n.len * 0.6)
-      g.gain.linearRampToValueAtTime(0, t + n.len * 1.25)
-    } else {
-      soft.frequency.setValueAtTime(700, t)
-      soft.frequency.exponentialRampToValueAtTime(140, t + n.len)
-      g.gain.setValueAtTime(0, t)
-      g.gain.linearRampToValueAtTime(n.loud * 0.2, t + 0.008)
-      g.gain.exponentialRampToValueAtTime(0.0001, t + n.len * 1.3)
-    }
+    const low = n.voice === 'throb', soft = new BiquadFilterNode(c, { type: 'lowpass', frequency: low ? 340 : 230 + bright * 260, Q: 1.5 })
     soft.connect(g)
-    for (const cents of pad ? [-7, 6] : [0]) {
-      const o = new OscillatorNode(c, { type: 'sawtooth', frequency: f, detune: cents })
-      o.connect(soft)
-      o.start(t)
-      o.stop(t + n.len * 1.3)
-    }
+    swell(n.loud * (low ? 0.07 : 0.04), low ? 0.5 : 0.4)
+    if (!low) slow(0.07, 90 + bright * 120, soft.frequency) // the light in it moves
+    for (const cents of [-6, 5]) osc('sawtooth', f, cents, soft)
   }
 
   // ---------------------------------------------------------------- every frame
@@ -332,7 +330,7 @@ export class Sound {
   /** Tiles changed places. This is also where the music on such a course gets its time from. */
   beat(which: number) {
     if (!this.on) return
-    this.tone(which ? 330 : 247, which ? 330 : 247, 0.16, 0.05, 'triangle')
+    this.tone(which ? 440 : 293.7, which ? 440 : 293.7, 0.16, 0.05, 'triangle')
     this.burst('highpass', 5200, 7000, 0.04, 0.03)
     const t = this.ctx!.currentTime
     // Moves the next bar to the closest change of the tiles.
