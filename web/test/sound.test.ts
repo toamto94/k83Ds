@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { rng } from '../src/plan/random'
 import { BAR, bar, SONGS } from '../src/sound/score'
 import { bell, clunk, echo, groan, landing, motor, step, type Motor, type Surface } from '../src/sound/synth'
 import type { VibeName } from '../src/plan/ship'
@@ -33,17 +32,22 @@ it('an echo dies away', () => {
 })
 
 describe.each(Object.keys(SONGS) as VibeName[])('music for %s', name => {
-  it('stays in time and in a range that speakers can play', () => {
-    const r = rng(name)
-    for (const drive of [0, 1]) for (let n = 0; n < 32; n++) for (const x of bar(name, n, drive, r)) {
-      expect(x.at).toBeGreaterThanOrEqual(0)
-      expect(x.at).toBeLessThan(BAR)
-      if (x.pitch) { expect(x.pitch).toBeGreaterThan(24); expect(x.pitch).toBeLessThan(96) }
+  const notes = (drive: number, bars = 200) => Array.from({ length: bars }, (_, n) => bar(name, n, drive).map(x => ({ ...x, at: x.at + n * BAR }))).flat()
+  it('stays in a range that speakers can play', () => { for (const x of notes(1)) { expect(x.pitch).toBeGreaterThan(30); expect(x.pitch).toBeLessThan(96) } })
+  it('starts at once and never falls silent', () => {
+    expect(bar(name, 0, 0).length).toBeGreaterThan(0)
+    let end = 0
+    for (const x of notes(0).filter(x => x.voice === 'drone')) { if (x.at > 0) expect(x.at).toBeLessThan(end - 2); end = x.at + x.len }
+  })
+  it('stays sparse and slow, so that it leaves room for the steps', () => {
+    for (const drive of [0, 1]) {
+      const all = notes(drive)
+      expect(Math.min(...all.map(x => x.len))).toBeGreaterThan(1.7)
+      expect(all.length / 200).toBeLessThan(3)
     }
   })
-  it('drives only on a course', () => {
-    const voices = (drive: number) => new Set(Array.from({ length: 16 }, (_, n) => bar(name, n, drive, rng('x'))).flat().map(x => x.voice))
-    expect(voices(0).has('kick')).toBe(false)
-    expect(voices(1).has('kick')).toBe(true)
+  it('urges on only on a course', () => {
+    expect(notes(0).some(x => x.voice === 'throb')).toBe(false)
+    expect(notes(1).some(x => x.voice === 'throb')).toBe(true)
   })
 })
