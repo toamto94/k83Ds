@@ -24,6 +24,10 @@ export const SONGS: Record<VibeName, Song> = {
   relic: { root: D, tones: [0, 1, 7, 4, 8], ground: [[0, 7], [1, 8]], bright: 0.3 },
   neon: { root: D, tones: [0, 10, 5, 9, 14], ground: [[0, 7], [-2, 5]], bright: 0.75 },
   cryo: { root: D, tones: [12, 7, 14, 9, 16], ground: [[0, 7], [-5, 2]], bright: 0.85 },
+  void: { root: D, tones: [0, 7, 14, 5, 12], ground: [[0, 7], [-7, 0]], bright: 0.55 },
+  orrery: { root: D, tones: [4, 7, 11, 2, 14], ground: [[0, 7], [-3, 4]], bright: 0.65 },
+  storm: { root: D, tones: [0, 3, 10, 7, 14], ground: [[0, 7], [-2, 3]], bright: 0.6 },
+  freight: { root: D, tones: [0, 5, 7, 3, 10], ground: [[0, 5], [-2, 7]], bright: 0.35 },
   foundry: { root: D, tones: [0, 3, 6, -5, 8], ground: [[0, 6], [-4, 0]], bright: 0.2 },
 }
 /** Length of each loop in quarters of a bar. They share no factor, so it takes hours until all meet again. */

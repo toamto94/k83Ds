@@ -81,10 +81,10 @@ export class SlotBook {
 }
 
 /** The looks a room can have. What they consist of is defined in ship/look.ts. */
-export const VIBES = ['hangar', 'garden', 'relic', 'neon', 'cryo', 'foundry'] as const
-export type VibeName = (typeof VIBES)[number]
+export const VIBES = THEMES
+export type VibeName = Theme
 
-export interface RoomPlan { ns: string; frame: Frame; tier: number; gone: boolean; vibe: VibeName; slots: SlotBook; course?: Course }
+export interface RoomPlan { ns: string; frame: Frame; tier: number; gone: boolean; vibe: VibeName; slots: SlotBook; course: Course }
 
 /** Every cluster has these, and they are mostly empty. They come last, so that the courses at the start lead somewhere. */
 const QUIET = new Set(['default', 'kube-public', 'kube-node-lease'])
@@ -102,6 +102,7 @@ export class ShipPlan {
   nodes: string[] = []
   path: Section[] = []
   powerDepth = 0
+  private laid = ''
 
   /** Returns true when walls have to be rebuilt. */
   update(store: Store): boolean {
@@ -110,9 +111,9 @@ export class ShipPlan {
     const names = [...store.data.namespaces.values()].sort((a, b) => +QUIET.has(a.name) - +QUIET.has(b.name) || a.created - b.created || (a.name < b.name ? -1 : 1))
     for (const n of names) {
       if (!this.rooms.some(r => r.ns === n.name)) {
-        // The way to the first rooms leads through parkour courses. What the course is like fits the look of its room.
-        const theme: Theme | undefined = THEMES[this.rooms.length]
-        this.rooms.push({ ns: n.name, frame: { x: 0, y: 0, z: 0, ry: 0 }, tier: 0, gone: false, vibe: theme ?? this.pickVibe(n.name), slots: new SlotBook(), course: theme && makeCourse(n.name, theme) })
+        // The way to every room is a parkour course. What it is like fits the look of the room.
+        const theme: Theme | undefined = THEMES[this.rooms.length], vibe = theme ?? this.pickVibe(n.name)
+        this.rooms.push({ ns: n.name, frame: { x: 0, y: 0, z: 0, ry: 0 }, tier: 0, gone: false, vibe, slots: new SlotBook(), course: makeCourse(n.name, vibe, !theme) })
       }
     }
     for (const r of this.rooms) {
@@ -124,14 +125,19 @@ export class ShipPlan {
     this.nodes = [...this.nodes.filter(n => store.data.nodes.has(n)), ...nodes.map(n => n.name).filter(n => !this.nodes.includes(n))]
     this.powerDepth = Math.max(this.powerDepth, 5 + Math.max(1, Math.ceil(this.nodes.length / 2)) * 6)
     const sites: Site[] = this.rooms.map(r => ({ seed: r.ns, w: TIERS[r.tier].w, d: TIERS[r.tier].d, course: r.course }))
-    const plan = layOut(sites, this.powerDepth)
-    this.path = plan.sections
-    this.rooms.forEach((r, i) => { r.frame = plan.frames[i] })
+    // Most changes in the cluster leave the walls alone.
+    const key = `${this.powerDepth}|${this.rooms.map(r => `${r.ns}:${r.tier}`)}`
+    if (key !== this.laid) {
+      this.laid = key
+      const plan = layOut(sites, this.powerDepth)
+      this.path = plan.sections
+      this.rooms.forEach((r, i) => { r.frame = plan.frames[i] })
+    }
     return this.signature() !== before
   }
   /** The name decides the look, but rooms close to each other never share one. */
   private pickVibe(ns: string): VibeName {
-    const near = this.rooms.slice(-(VIBES.length - 2)).map(r => r.vibe), free = VIBES.filter(v => !near.includes(v))
+    const near = this.rooms.slice(-4).map(r => r.vibe), free = VIBES.filter(v => !near.includes(v))
     return free[Math.floor(rng(`vibe ${ns}`)() * free.length)]
   }
   private signature() {

@@ -111,6 +111,19 @@ export function hazeMaterial(time: { value: number }): THREE.ShaderMaterial {
   })
 }
 
+/** Air that rushes upwards in a column. */
+export function gustMaterial(time: { value: number }, color: THREE.ColorRepresentation): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { time, tint: { value: new THREE.Color(color) } }, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, toneMapped: false,
+    vertexShader: 'varying vec2 vU; varying vec3 vP; void main(){ vU=uv; vP=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
+    fragmentShader: /* glsl */ `uniform float time; uniform vec3 tint; varying vec2 vU; varying vec3 vP; ${NOISE}
+      void main(){
+        float n=vnoise(vec3(vU.x*26.,vP.y*.55-time*4.2,3.))*.7+vnoise(vec3(vU.x*60.,vP.y*.9-time*6.,9.))*.3;
+        gl_FragColor=vec4(tint*pow(smoothstep(.42,.95,n),1.5)*smoothstep(0.,.06,vU.y)*smoothstep(1.,.55,vU.y),1.);
+      }`,
+  })
+}
+
 /** One thin layer of mist that drifts above the deck. */
 export function mistMaterial(time: { value: number }, color: number, layer: number): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({

@@ -327,6 +327,12 @@ export class Sound {
   }
   jump() { this.burst('bandpass', 500, 1300, 0.16, 0.07, 0.8); this.burst('lowpass', 500, 160, 0.09, 0.14) }
   bounce() { this.tone(110, 440, 0.34, 0.2, 'triangle'); this.tone(112, 446, 0.4, 0.08, 'sine', 0.05); this.burst('bandpass', 500, 1900, 0.3, 0.07, 0.9) }
+  /** A launcher fires. */
+  launch() { this.tone(70, 300, 0.5, 0.26, 'triangle'); this.burst('lowpass', 180, 90, 0.35, 0.5); this.burst('bandpass', 400, 2600, 0.9, 0.16, 0.7) }
+  /** A column of air takes hold. */
+  lift() { this.burst('bandpass', 320, 1500, 1.4, 0.2, 0.6); this.tone(98, 196, 1, 0.05) }
+  /** A stone starts to give way. */
+  crack() { this.burst('bandpass', 900, 300, 0.12, 0.3, 1.4); this.burst('lowpass', 420, 120, 0.7, 0.24, 0.7) }
   /** Tiles changed places. This is also where the music on such a course gets its time from. */
   beat(which: number) {
     if (!this.on) return
