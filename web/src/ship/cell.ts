@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { place, unplace, type Frame } from '../plan/ship'
 import type { Box, Solid } from '../plan/motion'
 import type { Motor } from '../sound/synth'
+import type { Sun } from '../gfx/air'
 import type { Display } from './display'
 
 /** Something the player can look at and read. `ref` is `kind:id` in the store. */
@@ -29,6 +30,7 @@ export class Cell {
   targets: Target[] = []
   hums: Hum[] = []
   displays: Display[] = []
+  sun?: Sun
   title = ''
   subtitle = ''
   update: (dt: number, t: number) => void = () => {}

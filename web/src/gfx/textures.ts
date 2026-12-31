@@ -98,5 +98,58 @@ export function makeTextures(aniso: number) {
     const v = 0.5 + (tile - 0.5) * 0.1 + (wear - 0.5) * 0.08 - groove * 0.35 + screw * 0.12
     return { r: v, g: v, b: v * 1.02, rough: 0.3 + (smudge - 0.5) * 0.24 + (wear - 0.5) * 0.12 + groove * 0.4, height: -groove * 1.4 + screw * 0.7 + n2(x, y, 200) * 0.05 }
   }, 1.6, aniso)
-  return { coated, brushed, deck }
+  /** Old stone: layers, pits and cracks. */
+  const stone = bake((x, y) => {
+    const body = fbm(x, y, 4), layer = n(x + body * 0.05, y, 3, 26), pit = smooth(0.66, 0.82, n2(x, y, 47)), warp = n2(x, y, 6) * 0.09
+    const crack = (1 - smooth(0.0, 0.018, Math.abs(fbm(x + warp, y - warp, 3) - 0.5))) * smooth(0.4, 0.62, n2(x, y, 3)), grit = n2(x, y, 180) * 0.6 + n(x, y, 90) * 0.4
+    const v = 0.78 + (body - 0.5) * 0.42 + (layer - 0.5) * 0.12 + (grit - 0.5) * 0.14 - pit * 0.16 - crack * 0.34
+    return { r: v, g: v * 0.985, b: v * 0.96, rough: 0.84 + (grit - 0.5) * 0.2, height: body * 2.2 + layer * 0.5 + grit * 0.2 - pit * 0.8 - crack * 1.3 }
+  }, 1.5, aniso)
+  return { coated, brushed, deck, stone }
+}
+
+/** Leaves with a see-through ground: on the left half a twig full of leaves, on the right one long frond. */
+export function leafTexture(aniso: number): THREE.DataTexture {
+  const canvas = document.createElement('canvas'), c = canvas.getContext('2d')!, S = 512
+  canvas.width = S * 2
+  canvas.height = S
+  let a = 5
+  const r = () => { a = (Math.imul(a, 1664525) + 1013904223) | 0; return (a >>> 8) / 16777216 }
+  const leaf = (x: number, y: number, l: number, w: number, turn: number, light: number) => {
+    c.save()
+    c.translate(x, y)
+    c.rotate(turn)
+    const g = c.createLinearGradient(0, -w, 0, w), tone = (k: number) => `rgb(${[0.86, 1, 0.72].map(v => Math.round(Math.min(1, v * k) * 255)).join()})`
+    g.addColorStop(0, tone(light * 0.82)); g.addColorStop(0.49, tone(light)); g.addColorStop(0.51, tone(light * 0.66)); g.addColorStop(1, tone(light * 0.88))
+    c.fillStyle = g
+    c.beginPath(); c.moveTo(0, 0); c.bezierCurveTo(l * 0.25, -w, l * 0.7, -w * 0.8, l, 0); c.bezierCurveTo(l * 0.7, w * 0.8, l * 0.25, w, 0, 0); c.fill()
+    c.strokeStyle = tone(light * 1.2)
+    c.lineWidth = 1.2
+    c.beginPath(); c.moveTo(0, 0); c.lineTo(l * 0.96, 0)
+    for (let i = 1; i < 6; i++) for (const e of [-1, 1]) { c.moveTo(l * i * 0.14, 0); c.lineTo(l * (i * 0.14 + 0.13), e * w * 0.5) }
+    c.stroke()
+    c.restore()
+  }
+  c.save()
+  c.beginPath(); c.rect(0, 0, S, S); c.clip()
+  c.strokeStyle = '#6b5a3c'
+  for (let i = 0; i < 11; i++) { const t = r() * 6.3, d = 120 + r() * 90; c.lineWidth = 4; c.beginPath(); c.moveTo(S / 2, S / 2); c.quadraticCurveTo(S / 2 + Math.cos(t + 0.4) * d * 0.5, S / 2 + Math.sin(t + 0.4) * d * 0.5, S / 2 + Math.cos(t) * d, S / 2 + Math.sin(t) * d); c.stroke() }
+  for (let i = 0; i < 95; i++) { const t = r() * 6.3, d = Math.sqrt(r()) * 172; leaf(S / 2 + Math.cos(t) * d, S / 2 + Math.sin(t) * d, 52 + r() * 34, 13 + r() * 8, t + (r() - 0.5) * 1.8, 0.42 + (i / 95) * 0.5 + r() * 0.1) }
+  c.restore()
+  for (let y = S - 20, i = 0; y > 30; y -= 13, i++) { const l = Math.sin(Math.min(1, (S - y) / S * 1.15 + 0.12) * Math.PI) * 190 + 20; for (const e of [-1, 1]) leaf(S * 1.5, y, l, 11, -Math.PI / 2 + e * 1.05, 0.6 + r() * 0.3) }
+  c.strokeStyle = '#a8c47a'
+  c.lineWidth = 7
+  c.beginPath(); c.moveTo(S * 1.5, S); c.lineTo(S * 1.5, 24); c.stroke()
+  // The colour behind the leaves bleeds into their rims, so it has to be green, too.
+  const d = c.getImageData(0, 0, S * 2, S)
+  for (let i = 0; i < d.data.length; i += 4) if (d.data[i + 3] < 8) d.data.set([110, 135, 85, 0], i)
+  const t = new THREE.DataTexture(new Uint8Array(d.data), S * 2, S)
+  t.flipY = true
+  t.colorSpace = THREE.SRGBColorSpace
+  t.magFilter = THREE.LinearFilter
+  t.minFilter = THREE.LinearMipmapLinearFilter
+  t.generateMipmaps = true
+  t.anisotropy = aniso
+  t.needsUpdate = true
+  return t
 }

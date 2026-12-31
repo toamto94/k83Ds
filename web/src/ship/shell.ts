@@ -4,6 +4,7 @@ import { DOOR } from '../plan/ship'
 import { NOTE_NAMES } from '../gfx/decals'
 import { Kit } from '../gfx/kit'
 import type { Materials } from '../gfx/materials'
+import { airBox } from '../gfx/air'
 import type { Cell } from './cell'
 
 export interface Style { accent: THREE.ColorRepresentation; panel: THREE.ColorRepresentation; lower: THREE.ColorRepresentation; light: THREE.ColorRepresentation
@@ -120,7 +121,7 @@ const MOTIFS: Record<Motif, MotifFn> = {
     const rows = Math.max(2, Math.round((y1 - y0) / 0.62)), rh = (y1 - y0) / rows
     for (let j = 0; j < rows; j++) {
       const cut = (j % 2 ? 0.3 : 0.62) + r() * 0.1
-      for (const [a, b] of [[0, cut], [cut, 1]]) k.box('coated', c - w / 2 + ((a + b) / 2) * w, y0 + (j + 0.5) * rh, 0.0 + r() * 0.05, (b - a) * w - 0.02, rh - 0.02, 0.1, { color: st.panel, k: 0.75 + r() * 0.4, bevel: 0.03 })
+      for (const [a, b] of [[0, cut], [cut, 1]]) k.box('stone', c - w / 2 + ((a + b) / 2) * w, y0 + (j + 0.5) * rh, 0.0 + r() * 0.05, (b - a) * w - 0.02, rh - 0.02, 0.1, { color: st.panel, k: 0.75 + r() * 0.4, bevel: 0.03 })
     }
     const x = c + (r() - 0.5) * w * 0.4
     for (let y = y0 + 0.25; y < y1 - 0.2; y += 0.36) for (let j = 0; j < 3; j++) {
@@ -154,12 +155,20 @@ const MOTIFS: Record<Motif, MotifFn> = {
   },
 }
 
-/** Leaves that bend outward from a bed around x, y, z. */
+/** Fronds that bend outward from a bed around x, y, z. */
 export function foliage(k: Kit, x: number, y: number, z: number, rx: number, rz: number, tall: number, n: number, r: R) {
   for (let i = 0; i < n; i++) {
-    const l = tall * (0.5 + r() * 0.6), g = new THREE.ConeGeometry(0.05 + r() * 0.05, l, 4)
-    g.scale(1, 1, 0.22).translate(0, l / 2, 0)
-    k.add('coated', g, x + (r() - 0.5) * 2 * rx, y, z + (r() - 0.5) * 2 * rz, { rx: r() * 0.7, rz: (r() - 0.5) * 1.5, sway: { at: 0, up: true }, color: [0x3f9a4a, 0x2c7a3f, 0x6fb84e, 0x2f8f6a][Math.floor(r() * 4)] })
+    const l = tall * (0.55 + r() * 0.65), g = new THREE.PlaneGeometry(l * (0.3 + r() * 0.16), l, 1, 3).translate(0, l / 2, 0), p = g.attributes.position, uv = g.attributes.uv, nor = g.attributes.normal, bow = 0.3 + r() * 0.5
+    for (let j = 0; j < p.count; j++) {
+      const t = p.getY(j) / l
+      p.setZ(j, bow * l * t * t)
+      p.setY(j, l * t * (1 - bow * 0.35 * t))
+      uv.setX(j, 0.5 + uv.getX(j) * 0.5)
+      nor.setXYZ(j, 0, 0.8, 0.6)
+    }
+    const a = r() * 6.283
+    g.applyMatrix4(new THREE.Matrix4().makeRotationY(a))
+    k.add('leaf', g, x + (r() - 0.5) * 2 * rx, y, z + (r() - 0.5) * 2 * rz, { sway: { at: 0, up: true }, color: [0x6fae52, 0x4a8f4a, 0x9ac860, 0x4a9a72][Math.floor(r() * 4)] })
   }
 }
 
@@ -204,6 +213,9 @@ export function shell(cell: Cell, mats: Materials, o: ShellOptions) {
     g.position.set(0, (win.y0 + win.y1) / 2, d + 0.02)
     g.rotation.y = Math.PI
     cell.group.add(g)
+    // The sun looks in through the window, a little from the side.
+    const way = new THREE.Vector3(r() < 0.5 ? 0.55 : -0.55, -0.62, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), cell.frame.ry)
+    cell.sun = { way, color: new THREE.Color(0xffe6c4), power: 9, reach: 24, air: airBox(cell.group, w, 0, h, d) }
   }
   cell.floors.push(deck(mats, cell.group, w, 0, d, style.floor))
 

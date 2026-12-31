@@ -115,11 +115,11 @@ export function hazeMaterial(time: { value: number }): THREE.ShaderMaterial {
 export function gustMaterial(time: { value: number }, color: THREE.ColorRepresentation): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: { time, tint: { value: new THREE.Color(color) } }, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, toneMapped: false,
-    vertexShader: 'varying vec2 vU; varying vec3 vP; void main(){ vU=uv; vP=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
-    fragmentShader: /* glsl */ `uniform float time; uniform vec3 tint; varying vec2 vU; varying vec3 vP; ${NOISE}
+    vertexShader: 'varying vec2 vU; varying vec3 vP; varying float vD; void main(){ vU=uv; vP=position; vec4 mv=modelViewMatrix*vec4(position,1.); vD=length(mv.xyz); gl_Position=projectionMatrix*mv; }',
+    fragmentShader: /* glsl */ `uniform float time; uniform vec3 tint; varying vec2 vU; varying vec3 vP; varying float vD; ${NOISE}
       void main(){
         float n=vnoise(vec3(vU.x*26.,vP.y*.55-time*4.2,3.))*.7+vnoise(vec3(vU.x*60.,vP.y*.9-time*6.,9.))*.3;
-        gl_FragColor=vec4(tint*pow(smoothstep(.42,.95,n),1.5)*smoothstep(0.,.06,vU.y)*smoothstep(1.,.55,vU.y),1.);
+        gl_FragColor=vec4(tint*pow(smoothstep(.42,.95,n),1.5)*smoothstep(0.,.06,vU.y)*smoothstep(1.,.55,vU.y)*(.12+.88*smoothstep(1.5,5.,vD)),1.);
       }`,
   })
 }
@@ -131,9 +131,10 @@ export function mistMaterial(time: { value: number }, color: number, layer: numb
     vertexShader: 'varying vec2 vU; varying vec3 vP; varying float vD; void main(){ vU=uv; vP=position; vec4 mv=modelViewMatrix*vec4(position,1.); vD=length(mv.xyz); gl_Position=projectionMatrix*mv; }',
     fragmentShader: /* glsl */ `uniform float time,layer; uniform vec3 tint; varying vec2 vU; varying vec3 vP; varying float vD; ${NOISE}
       void main(){
-        float n=vnoise(vec3(vP.xz*.55+vec2(time*.11,-time*.07)*(1.+layer*.4),layer*7.+time*.06))*.65+vnoise(vec3(vP.xz*1.6-time*.09,layer*3.+time*.1))*.35;
+        vec3 q=vec3(vP.xz*.16+vec2(time*.03,-time*.02)*(1.+layer*.4),layer*7.+time*.03);
+        float n=fbm(q+fbm(q*1.7+3.)*1.3);
         vec2 e=smoothstep(vec2(0.),vec2(.12),vU)*smoothstep(vec2(1.),vec2(.88),vU);
-        gl_FragColor=vec4(tint*smoothstep(.35,.85,n)*e.x*e.y*smoothstep(.6,3.,vD)*(1.-layer*.25),1.);
+        gl_FragColor=vec4(tint*smoothstep(.3,.8,n)*.7*e.x*e.y*smoothstep(.6,5.,vD)*(1.-layer*.25),1.);
       }`,
   })
 }
@@ -185,7 +186,7 @@ export class Trouble {
 /** A shaft of sunlight that falls in through a hole: where it starts, how far it goes, and its half width and height. */
 export interface Beam { from: THREE.Vector3; along: THREE.Vector3; rx: number; ry: number; side: THREE.Vector3; color: THREE.Color }
 /** Joins all beams into one mesh. */
-export function beams(list: Beam[], time: { value: number }): THREE.Mesh {
+export function beams(list: Beam[], mats: { time: { value: number }; beams: { value: number } }): THREE.Mesh {
   const pos: number[] = [], nor: number[] = [], uv: number[] = [], col: number[] = [], N = 20, up = new THREE.Vector3(0, 1, 0)
   for (const b of list) for (let i = 0; i < N; i++) for (const [j, end] of [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]) {
     const a = ((i + j) / N) * Math.PI * 2, out = b.side.clone().multiplyScalar(Math.cos(a) * b.rx).addScaledVector(up, Math.sin(a) * b.ry), p = b.from.clone().addScaledVector(b.along, end).addScaledVector(out, end ? 1.25 : 1)
@@ -198,9 +199,10 @@ export function beams(list: Beam[], time: { value: number }): THREE.Mesh {
   }
   const g = new THREE.BufferGeometry()
   for (const [name, a, n] of [['position', pos, 3], ['normal', nor, 3], ['uv', uv, 2], ['color', col, 3]] as const) g.setAttribute(name, new THREE.Float32BufferAttribute(a, n))
-  const m = hazeMaterial(time)
+  const m = hazeMaterial(mats.time)
+  m.uniforms.on = mats.beams
   // Soft where it comes through the hole, too.
-  m.fragmentShader = m.fragmentShader.replace('pow(vU.y,2.)*f*f', 'pow(vU.y,2.)*smoothstep(1.,.82,vU.y)*f*f*f*1.25')
+  m.fragmentShader = m.fragmentShader.replace('pow(vU.y,2.)*f*f', 'on*pow(vU.y,2.)*smoothstep(1.,.82,vU.y)*f*f*f*1.25').replace('uniform float time;', 'uniform float time,on;')
   return new THREE.Mesh(g, m)
 }
 
@@ -273,4 +275,42 @@ export class Puff {
     this.age = 0
   }
   update(dt: number) { this.age += dt; this.points.visible = this.age < 0.9; this.points.material.uniforms.age.value = this.age }
+}
+
+/** A planet lit by a sun that stands at `sun`: land, seas or bands of gas, with a rim of air. */
+export function planetMaterial(time: { value: number }, sun: THREE.Vector3, tint: number, gas: boolean, seed: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { time, sun: { value: sun }, tint: { value: new THREE.Color(tint) }, seed: { value: seed } }, toneMapped: false,
+    vertexShader: 'varying vec3 vP; varying vec3 vW; varying vec3 vN; void main(){ vP=normalize(position); vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vN=normalize(mat3(modelMatrix)*normal); gl_Position=projectionMatrix*viewMatrix*w; }',
+    fragmentShader: /* glsl */ `uniform float time,seed; uniform vec3 sun,tint; varying vec3 vP; varying vec3 vW; varying vec3 vN; ${NOISE}
+      void main(){
+        vec3 n=normalize(vN), v=normalize(cameraPosition-vW), l=normalize(sun-vW), p=vP+seed; vec3 c; float spec=0.;
+        ${gas ? `float flow=fbm(vec3(vP.y*7.+fbm(p*3.+time*.01)*1.6,p.xz*.7)); c=mix(tint*.45,mix(tint,vec3(1.,.93,.82),.55),smoothstep(.25,.75,flow)); c*=.8+.4*fbm(vec3(vP.y*26.,p.xz*2.));`
+    : `float h=fbm(p*2.2+fbm(p*3.1)*.6), land=smoothstep(.47,.5,h); c=mix(tint*vec3(.10,.2,.42),mix(tint*.75,vec3(.62,.52,.4),fbm(p*7.)),land); c=mix(c,vec3(.9),smoothstep(.72,.86,abs(vP.y)+h*.2)); spec=(1.-land)*pow(max(dot(n,normalize(l+v)),0.),50.);
+           float cloud=smoothstep(.48,.72,fbm(p*3.4+vec3(time*.006,0.,0.)+fbm(p*6.)*.7)); c=mix(c,vec3(.95),cloud*.85); spec*=1.-cloud;`}
+        float day=smoothstep(-.08,.35,dot(n,l))*max(dot(n,l)+.08,0.), rim=pow(1.-max(dot(n,v),0.),3.);
+        c=c*(day*2.6+.012)+spec*1.4+mix(tint,vec3(.5,.75,1.),.6)*rim*(day*1.8+.02);
+        gl_FragColor=vec4(c,1.);
+      }`,
+  })
+}
+
+/** The face of a sun, with grains that boil and spots, and the crown around it on a card that always faces the player. */
+export function makeSun(time: { value: number }, radius: number): THREE.Group {
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(radius, 48, 32), new THREE.ShaderMaterial({
+    uniforms: { time }, toneMapped: false,
+    vertexShader: 'varying vec3 vP; varying vec3 vN; varying vec3 vV; void main(){ vP=normalize(position); vec4 mv=modelViewMatrix*vec4(position,1.); vN=normalMatrix*normal; vV=-mv.xyz; gl_Position=projectionMatrix*mv; }',
+    fragmentShader: `uniform float time; varying vec3 vP; varying vec3 vN; varying vec3 vV; ${NOISE}
+      void main(){ float m=max(dot(normalize(vN),normalize(vV)),0.), g=fbm(vP*9.+fbm(vP*14.+time*.05)*1.4+time*.02), spot=smoothstep(.62,.72,fbm(vP*2.6+4.));
+        vec3 c=mix(vec3(1.,.28,.04),vec3(1.,.78,.4),smoothstep(.25,.7,g))*(.5+1.*pow(m,.6)); gl_FragColor=vec4(c*c*(1.-spot*.7)*1.5,1.); }`,
+  }))
+  const crown = new THREE.Mesh(new THREE.PlaneGeometry(radius * 7, radius * 7), new THREE.ShaderMaterial({
+    uniforms: { time }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false,
+    vertexShader: 'varying vec2 vU; void main(){ vU=(uv-.5)*7.; vec4 mv=modelViewMatrix*vec4(0.,0.,0.,1.); mv.xy+=position.xy; gl_Position=projectionMatrix*mv; }',
+    fragmentShader: `uniform float time; varying vec2 vU; ${NOISE}
+      void main(){ float r=length(vU); vec2 d=vU/max(r,.001); float ray=fbm(vec3(d*3.2,time*.05-r*.35)), k=smoothstep(3.5,1.,r); gl_FragColor=vec4(vec3(1.,.5,.16)*k*k*k*(.18+ray*ray*1.5)*step(.9,r),1.); }`,
+  }))
+  const g = new THREE.Group()
+  g.add(ball, crown)
+  return g
 }

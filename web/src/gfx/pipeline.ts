@@ -1,17 +1,20 @@
 import * as THREE from 'three'
 import { BloomEffect, EffectComposer, EffectPass, Pass, RenderPass, SMAAEffect, ToneMappingEffect, ToneMappingMode, VignetteEffect } from 'postprocessing'
 import { N8AOPostPass } from 'n8ao'
+import { AirEffect } from './air'
 import { type Grade, GradeEffect } from './grade'
 import { NEAR } from './kit'
 import type { Materials } from './materials'
 import { HoleCutter, type Hole } from './sites'
 
-export type Quality = 'low' | 'medium' | 'high'
-interface Level { scale: number; mirror: number; ao: 'Performance' | 'Medium' | null; shadow: number; smaa: boolean }
+export type Quality = 'low' | 'medium' | 'high' | 'ultra'
+/** `sun` is the size of the shadow map for sunlight, `rays` how finely its shafts are followed through the air. */
+interface Level { scale: number; mirror: number; ao: 'Performance' | 'Medium' | 'High' | null; fullAo?: boolean; shadow: number; sun: number; rays: number; smaa: boolean }
 const LEVELS: Record<Quality, Level> = {
-  low: { scale: 0.75, mirror: 0, ao: null, shadow: 0, smaa: false },
-  medium: { scale: 1, mirror: 0.35, ao: 'Performance', shadow: 1024, smaa: true },
-  high: { scale: 1.5, mirror: 0.5, ao: 'Medium', shadow: 2048, smaa: true },
+  low: { scale: 0.75, mirror: 0, ao: null, shadow: 0, sun: 0, rays: 0, smaa: false },
+  medium: { scale: 1, mirror: 0.35, ao: 'Performance', shadow: 1024, sun: 1024, rays: 0, smaa: true },
+  high: { scale: 1.5, mirror: 0.5, ao: 'Medium', shadow: 2048, sun: 2048, rays: 0, smaa: true },
+  ultra: { scale: 2, mirror: 0.75, ao: 'Medium', fullAo: true, shadow: 4096, sun: 4096, rays: 20, smaa: true },
 }
 
 /** Draws nothing. It asks the composer for the depth of the scene, which the holes for live sites need. */
@@ -32,6 +35,7 @@ export class Pipeline {
   private composer!: EffectComposer
   private tap!: DepthTap
   private grade!: GradeEffect
+  air!: AirEffect
   private mood: Grade | null = null
   private cutter = new HoleCutter()
   private mirrorTarget: THREE.WebGLRenderTarget | null = null
@@ -63,14 +67,16 @@ export class Pipeline {
       ao.configuration.aoRadius = 0.9
       ao.configuration.distanceFalloff = 0.6
       ao.configuration.intensity = 3
-      ao.configuration.halfRes = true
+      ao.configuration.halfRes = !l.fullAo
       ao.configuration.gammaCorrection = false
       ao.setQualityMode(l.ao)
       this.composer.addPass(ao)
     }
     const bloom = new BloomEffect({ mipmapBlur: true, luminanceThreshold: 1, luminanceSmoothing: 0.3, intensity: 0.75, radius: 0.72 })
     this.grade = new GradeEffect(this.mood)
-    const effects = [bloom, new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }), this.grade, new VignetteEffect({ darkness: 0.42, offset: 0.28 })]
+    this.air = new AirEffect(this.camera, l.rays)
+    mats.beams.value = l.rays ? 0 : 1
+    const effects = [this.air, bloom, new ToneMappingEffect({ mode: ToneMappingMode.AGX }), this.grade, new VignetteEffect({ darkness: 0.42, offset: 0.28 })]
     this.composer.addPass(new EffectPass(this.camera, ...effects))
     if (l.smaa) this.composer.addPass(new EffectPass(this.camera, new SMAAEffect()))
     if (l.mirror) {
@@ -81,7 +87,7 @@ export class Pipeline {
     this.resize()
   }
   setGrade(g: Grade) { this.mood = g; this.grade.set(g) }
-  get shadowSize() { return LEVELS[this.quality].shadow }
+  get shadowSize() { return LEVELS[this.quality] }
 
   setFine(f: number) { this.fine = f; this.resize() }
   get fineScale() { return this.fine }

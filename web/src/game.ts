@@ -7,6 +7,7 @@ import { makeSky, Motes, Puff } from './gfx/effects'
 import { NEAR } from './gfx/kit'
 import { Sites } from './gfx/sites'
 import { makeEnvironment, Materials } from './gfx/materials'
+import { Probe } from './gfx/probe'
 import { Pipeline, type Quality } from './gfx/pipeline'
 import { DOOR, LIFT, LOWER_Y, place, POWER, roomKey, ShipPlan, unplace, WALL, CORRIDOR_W } from './plan/ship'
 import { BEAT } from './plan/course'
@@ -23,7 +24,8 @@ import { UI, type MapRoom, type Settings } from './ui'
 
 const GAP_X = CORRIDOR_W / 2 + WALL / 2
 const FOG = 0.011
-const DOWNGRADE: Record<Quality, Quality> = { high: 'medium', medium: 'low', low: 'low' }
+const HAZE = { glow: 0.0035 }
+const DOWNGRADE: Record<Quality, Quality> = { ultra: 'high', high: 'medium', medium: 'low', low: 'low' }
 
 export class Game {
   readonly scene = new THREE.Scene()
@@ -58,6 +60,7 @@ export class Game {
   private clock = 0
   readonly run: Run
   private motes: Motes
+  private probe: Probe
   private puff: Puff
   /** The time that platforms go by. */
   private beat = 0
@@ -69,8 +72,7 @@ export class Game {
     this.pipeline = new Pipeline(canvas, this.scene, this.camera)
     const r = this.pipeline.renderer
     this.mats = new Materials(Math.min(8, r.capabilities.getMaxAnisotropy()))
-    this.scene.environment = makeEnvironment(r)
-    this.scene.environmentIntensity = 0.8
+    this.probe = new Probe(r, this.scene, ...makeEnvironment(r))
     this.scene.background = makeSky(r)
     this.scene.fog = this.fog
     this.lights = new Lights(this.scene)
@@ -193,7 +195,7 @@ export class Game {
       this.here = r
     }
     this.scene.updateMatrixWorld(true)
-    this.lights.reset()
+    this.relight()
   }
 
   // ---------------------------------------------------------------- player
@@ -215,7 +217,7 @@ export class Game {
     if (!this.playing || e.repeat) return
     if (this.sites.using) { if (e.code === 'Escape') this.closeSite(); return }
     if (e.code === 'KeyM' || (e.code === 'Escape' && this.ui.mapOpen)) { if (this.ui.mapOpen) this.closeMap(); else this.openMap() }
-    if (e.code === 'KeyR' && !this.ui.mapOpen && this.here === this.corridor && this.run.shaft) void this.ui.blink(() => { this.run.restart(); this.lights.reset() })
+    if (e.code === 'KeyR' && !this.ui.mapOpen && this.here === this.corridor && this.run.shaft) void this.ui.blink(() => { this.run.restart(); this.relight() })
     if (this.ui.mapOpen) return
     if (e.code === 'KeyE') this.use()
     const n = /^(?:Digit|Numpad)([1-9])$/.exec(e.code)
@@ -314,9 +316,12 @@ export class Game {
     this.here = c
     this.corridor.prepare(p.x, p.z, true)
     for (const d of this.doors) d.open = 0
-    this.lights.reset()
+    this.relight()
     this.showCard(null)
   }
+
+  /** After a jump, light starts afresh. */
+  private relight() { this.lights.reset(); this.probe.reset(); this.pipeline.air.reset() }
 
   // ---------------------------------------------------------------- frame
 
@@ -371,6 +376,7 @@ export class Game {
     this.camera.updateMatrixWorld()
     const forward = new THREE.Vector3(0, 0, -1).transformDirection(this.camera.matrixWorld)
     this.lights.update(dt, this.camera.position, forward, cells.flatMap(c => c.lamps))
+    this.lights.shine(dt, this.camera.position, (shaft ? shaft.sun : this.here.sun) ?? null)
     this.pick(forward)
     this.hint()
     const place = this.here instanceof Room ? VIBE[this.here.plan.vibe] : shaft ? VIBE[shaft.course.theme] : PLAIN
@@ -378,7 +384,11 @@ export class Game {
     this.motes.update(dt)
     this.puff.update(dt)
     this.pipeline.setGrade(place.grade)
+    this.pipeline.air.set(shaft?.haze ?? HAZE)
+    this.pipeline.air.lights(this.lights.all)
+    this.pipeline.air.sun(this.lights.sun, this.lights.way, this.lights.air)
     if (this.lights.shadowsDue(dt)) this.pipeline.renderer.shadowMap.needsUpdate = true
+    this.probe.update(dt, this.camera.position, shaft ? (shaft.built ? shaft : null) : this.here, this.mats.mirror.mirrorOn)
     this.sound.setMood(this.here instanceof Room ? VIBE[this.here.plan.vibe].mood : shaft ? VIBE[shaft.course.theme].mood : null)
     this.sound.setSong(this.here instanceof Room ? this.here.plan.vibe : shaft ? shaft.course.theme : 'hangar', shaft ? 1 : 0)
     this.sound.setSpace(shaft ? 'shaft' : this.here === this.corridor || this.here === this.lift ? 'cabin' : 'hall')
@@ -440,12 +450,12 @@ export class Game {
     this.sound.setVolume(s.volume, s.music)
     if (!s.fps) this.ui?.setRate(null)
     this.player.sensitivity = s.sensitivity
-    if (changed) this.setQuality(s.quality === 'auto' ? 'high' : s.quality)
+    if (changed) this.setQuality(s.quality === 'auto' ? 'ultra' : s.quality)
   }
   setQuality(q: Quality) {
     this.pipeline.setQuality(q, this.mats)
     this.lights.setShadow(this.pipeline.shadowSize)
-    this.slow = { t: 0, n: 0 }
+    this.slow = { t: 0, n: -40 }
   }
   private showRate(dt: number) {
     if (!this.settings.fps) return
@@ -468,8 +478,10 @@ export class Game {
   /** Automatic quality only ever steps down: a screen that waits for vsync cannot tell how much power is left. */
   private adapt(dt: number) {
     if (this.settings.quality !== 'auto' || !this.playing || document.hidden) return
-    this.slow.t += dt
-    if (++this.slow.n < 90) return
+    // The first frames after a change are slow anyway, and a single hiccup says little.
+    if (++this.slow.n <= 0) return
+    this.slow.t += Math.min(dt, 0.05)
+    if (this.slow.n < 30 || (this.slow.n < 90 && this.slow.t / this.slow.n < 1 / 38)) return
     const mean = this.slow.t / this.slow.n
     this.slow = { t: 0, n: 0 }
     if (mean < 1 / 50) return

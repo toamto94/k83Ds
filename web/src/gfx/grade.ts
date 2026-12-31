@@ -10,8 +10,10 @@ export class GradeEffect extends Effect {
   constructor(start: Grade | null) {
     super('GradeEffect', /* glsl */ `uniform vec3 tint; uniform vec3 depth; uniform float saturation; uniform float roll;
       void mainImage(const in vec4 c, const in vec2 uv, out vec4 o){
-        float l=dot(c.rgb,vec3(.2126,.7152,.0722));
-        vec3 x=mix(vec3(l),c.rgb,saturation)*tint;
+        // The tone curve is a soft one that keeps detail in bright lamps. Contrast and colour come back here.
+        vec3 x=clamp(c.rgb,0.,1.); x=mix(pow(x,vec3(1.24)),x*x*(3.-2.*x),.42);
+        float l=dot(x,vec3(.2126,.7152,.0722));
+        x=max(mix(vec3(l),x,saturation*1.14),0.)*tint;
         x+=depth*(1.-smoothstep(0.,.35,l));
         vec2 at=gl_FragCoord.xy+roll*vec2(113.,71.);
         float grain=fract(52.9829189*fract(dot(at,vec2(.06711056,.00583715))))+fract(52.9829189*fract(dot(at.yx+31.,vec2(.06711056,.00583715))))-1.;

@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import type { Sun } from '../gfx/air'
 import type { Lamp } from './cell'
 
 const POINTS = 8
@@ -13,8 +14,12 @@ export class Lights {
   private slots: Slot[] = []
   private key: Slot
   private stale = 9
+  /** Sunlight, where there are windows or holes. */
+  readonly sun = new THREE.DirectionalLight(0xffffff, 0)
+  readonly way = new THREE.Vector3(0, -1, 0)
+  private sunny: Sun | null = null
   constructor(private scene: THREE.Scene) {
-    scene.add(new THREE.HemisphereLight(0xbfd6e6, 0x2a2622, 0.42))
+    scene.add(new THREE.HemisphereLight(0xbfd6e6, 0x2a2622, 0.2))
     for (let i = 0; i < POINTS; i++) {
       const light = new THREE.PointLight(0xffffff, 0, 10, 2)
       scene.add(light)
@@ -26,6 +31,12 @@ export class Lights {
     spot.shadow.camera.near = 0.3
     scene.add(spot, spot.target)
     this.key = { light: spot, lamp: null, level: 0 }
+    const { shadow } = this.sun
+    shadow.bias = -0.0005
+    shadow.normalBias = 0.04
+    shadow.camera.near = 1
+    shadow.camera.far = 260
+    scene.add(this.sun, this.sun.target)
   }
   /** Shadows are drawn again 25 times a second, or at once when their lamp changes. Between that, frames get cheaper. */
   shadowsDue(dt: number): boolean {
@@ -34,13 +45,44 @@ export class Lights {
     this.stale = 0
     return true
   }
-  setShadow(size: number) {
+  setShadow({ shadow, sun }: { shadow: number; sun: number }) {
     this.stale = 9
-    const s = this.key.light as THREE.SpotLight
-    s.castShadow = size > 0
-    s.shadow.mapSize.set(size || 1024, size || 1024)
-    s.shadow.map?.dispose()
-    s.shadow.map = null
+    for (const [s, size] of [[this.key.light as THREE.SpotLight, shadow], [this.sun, sun]] as const) {
+      s.castShadow = size > 0
+      s.shadow.mapSize.set(size || 1024, size || 1024)
+      s.shadow.map?.dispose()
+      s.shadow.map = null
+    }
+  }
+  get all() { return [...this.slots, this.key] }
+  get air() { return this.sunny?.air }
+  /** Sunlight follows the player. It fades when the place changes, because its direction does. */
+  shine(dt: number, eye: THREE.Vector3, want: Sun | null) {
+    const l = this.sun
+    if (want !== this.sunny) {
+      l.intensity = Math.max(0, l.intensity - dt * 4 * (this.sunny?.power ?? 1))
+      if (l.intensity > 0) return
+      this.sunny = want
+      this.stale = 9
+    }
+    const s = this.sunny
+    l.shadow.autoUpdate = !!s
+    if (!s) return
+    l.intensity = Math.min(s.power, l.intensity + dt * 3 * s.power)
+    l.color.copy(s.color)
+    this.way.copy(s.way).normalize()
+    const c = l.shadow.camera, texel = (2 * s.reach) / l.shadow.mapSize.x
+    if (c.right !== s.reach) { c.left = c.bottom = -s.reach; c.right = c.top = s.reach; c.updateProjectionMatrix() }
+    // The light moves in whole pixels of its shadow map, so that edges do not crawl.
+    look.lookAt(zero, this.way, up)
+    turn.setFromRotationMatrix(look)
+    at.copy(eye).applyQuaternion(turn.clone().invert())
+    at.x = Math.round(at.x / texel) * texel
+    at.y = Math.round(at.y / texel) * texel
+    at.applyQuaternion(turn)
+    l.target.position.copy(at)
+    l.position.copy(at).addScaledVector(this.way, -130)
+    l.target.updateMatrixWorld()
   }
 
   update(dt: number, eye: THREE.Vector3, forward: THREE.Vector3, lamps: Lamp[]) {
@@ -73,5 +115,6 @@ export class Lights {
     l.intensity = a.power * (spot ? 2.1 : a.key ? 0.8 : 1) * s.level * (a.flicker?.() ?? 1)
   }
   /** Forget all lamps, for example after a jump to another room. */
-  reset() { for (const s of [...this.slots, this.key]) { s.lamp = null; s.level = 0 } this.scene.updateMatrixWorld() }
+  reset() { for (const s of [...this.slots, this.key]) { s.lamp = null; s.level = 0 } this.sun.intensity = 0; this.sunny = null; this.stale = 9; this.scene.updateMatrixWorld() }
 }
+const look = new THREE.Matrix4(), turn = new THREE.Quaternion(), at = new THREE.Vector3(), zero = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0)
