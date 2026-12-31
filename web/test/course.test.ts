@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { abyss, BEAT, beatLeft, complete, CRUMBLE, drafts, makeCourse, type Pad, type PadKind, padAt, pitOf, SHAFT_W, solids, THEMES, type Touched } from '../src/plan/course'
+import { abyss, BEAT, beatLeft, BACK, complete, drafts, HOLD, makeCourse, type Pad, type PadKind, padAt, pitOf, SHAFT_W, solids, THEMES, type Touched } from '../src/plan/course'
 import { Body, type Input, type World } from '../src/plan/motion'
 
 const names = ['kube-system', 'default', 'shop', 'a', 'kube-public', 'kube-node-lease', 'local-path-storage', 'k83ds', 'cert-manager', 'x'.repeat(63), ...Array.from({ length: 30 }, (_, i) => `team-${i}`)]
@@ -47,8 +47,34 @@ describe.each([...THEMES.slice(3).map(t => [t, 'first', false] as const), ...THE
   }, 60_000)
 })
 
+describe('running stretches', () => {
+  // Holds the run key from the first platform of a stretch to the last and jumps near every edge.
+  it.each(THEMES.flatMap(t => [[t, false], [t, true]] as const))('of %s (later: %s) can be run through without stopping', (theme, later) => {
+    for (const ns of ['kube-system', 'shop', 'hostel']) {
+      const c = makeCourse(ns, theme, later), dt = 1 / 60, gaps = [pitOf(c, flat)]
+      expect(c.pads.filter(p => p.flow).length).toBeGreaterThan(3)
+      for (let a = 1; a < c.pads.length; a++) {
+        if (!c.pads[a].flow || c.pads[a - 1].flow) continue
+        let n = a
+        const p = c.pads[a], q = c.pads[a + 1], b = new Body({ x: p.u, z: p.v }), w: World = { walls: solids(c.pads, flat, 0), posts: [], gaps, roof: 999, gravity: c.gravity }, l = Math.hypot(q.u - p.u, q.v - p.v)
+        b.stand(p.y)
+        b.vx = ((q.u - p.u) / l) * 7
+        b.vz = ((q.v - p.v) / l) * 7
+        for (let t = 0; t < 30 && c.pads[n + 1].flow; t += dt) {
+          const o = c.pads[n], g = c.pads[n + 1], x = g.u - b.pos.x, z = g.v - b.pos.z, d = Math.hypot(x, z), e = 0.5, u = b.pos.x + (x / d) * e - o.u, v = b.pos.z + (z / d) * e - o.v
+          const edge = Math.abs(u * Math.cos(o.ry) - v * Math.sin(o.ry)) > o.hu || Math.abs(u * Math.sin(o.ry) + v * Math.cos(o.ry)) > o.hv
+          b.step(dt, input({ f: 1, run: true, yaw: Math.atan2(-x, -z), jump: b.grounded && edge, press: b.grounded && edge }), w)
+          if (b.grounded && b.on?.pad === n + 1) n++
+          expect(b.feet, `${ns} ${n}`).toBeGreaterThan(Math.min(o.y, g.y) - 1)
+        }
+        expect(c.pads[n + 1].flow ?? false).toBe(false)
+      }
+    }
+  }, 30_000)
+})
+
 describe('a tower', () => {
-  it.each(['hostel', 'traefik', 'cert-manager'])('to %s lets you leap to the exit from every round, and still ends a hopeless fall early', ns => {
+  it.each(['hostel', 'traefik', 'cert-manager'])('to %s lets you leap to the exit from the top but not from the lower half, and ends a hopeless fall early', ns => {
     const c = makeCourse(ns, 'foundry'), end = c.pads.length - 1, exit = c.pads[end], dt = 1 / 60
     let arrived = 0, early = 0
     c.pads.forEach((p, i) => {
@@ -63,8 +89,10 @@ describe('a tower', () => {
         if (b.grounded && b.on?.pad !== i) return
       }
     })
-    expect(arrived).toBeGreaterThan(3)
-    expect(early + arrived).toBeGreaterThan(4)
+    expect(arrived).toBeGreaterThan(0)
+    expect(early).toBeGreaterThan(0)
+    // The way to the top is worth it: from the lower half nobody gets across.
+    c.pads.forEach((p, i) => { if (p.y > 12 && p.y < c.pads[end - 1].y / 2) expect(abyss(c, i, p.u, p.v + p.hv, p.y, 5.4), `${p.y}`).toBeGreaterThan(-4) })
     // Straight down from the first round on the far side there is nothing left to reach.
     const high = c.pads.findIndex(p => p.y > 15)
     expect(abyss(c, high, 0, 3, c.pads[high].y - 8, -14)).toBeGreaterThan(0)
@@ -87,10 +115,10 @@ describe('mechanics', () => {
   it('stones hold for a moment, fall and come back', () => {
     let held = 0
     wait('crumble', 'relic', 3, (b, i, t) => { if (b.grounded && b.on?.pad === i) held = t })
-    expect(held).toBeGreaterThan(CRUMBLE.hold - 0.2)
-    expect(held).toBeLessThan(CRUMBLE.hold + 0.2)
+    expect(held).toBeGreaterThan(HOLD - 0.2)
+    expect(held).toBeLessThan(HOLD + 0.2)
     const c = makeCourse('shop', 'relic'), i = c.pads.findIndex(p => p.kind === 'crumble'), there = (t: number) => solids(c.pads, flat, t, t, new Map([[i, 0]])).some(s => s.pad === i)
-    expect([there(1), there(CRUMBLE.hold + 0.5), there(CRUMBLE.back + 0.1)]).toEqual([true, false, true])
+    expect([there(1), there(HOLD + 0.5), there(HOLD + BACK + 0.1)]).toEqual([true, false, true])
   })
   it('a draught lifts you well above its grating', () => {
     let top = 0

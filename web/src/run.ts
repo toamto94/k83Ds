@@ -8,7 +8,8 @@ import type { Player } from './player'
 import type { Shaft } from './ship/shaft'
 import type { UI } from './ui'
 
-const KEY = 'k83ds-times'
+/** The number changes when courses do, because old times do not compare. */
+const KEY = 'k83ds-times-2'
 export const clock = (s: number) => `${Math.floor(s / 60)}:${(s % 60 < 10 ? '0' : '') + (Math.floor(s * 10) / 10 % 60).toFixed(1)}`
 
 /** What is new on a course, told at its start. */
@@ -81,7 +82,7 @@ hint() {
     if (!s || this.state !== 'ready' || this.jumps) return null
     if (Object.keys(this.times).length === 0) return { key: 'Shift', text: 'Hold to run, then jump with Space at the edge' }
     if (this.best(s.course.ns)) return null
-    const pads = s.course.pads, idea = IDEAS.find(([kind]) => pads.some(p => p.kind === kind))
+    const pads = s.course.pads, idea = IDEAS.find(([kind]) => pads.some(p => p.kind === kind)) ?? (pads.some(p => p.flow) ? (['', 'Shift', 'Keep running where platforms have an amber frame. They fall soon after you land'] as const) : undefined)
     return s.course.gravity ? { key: 'Space', text: 'Gravity is weak here, so a jump carries you far' } : idea ? { key: idea[1], text: idea[2] } : null
   }
 
