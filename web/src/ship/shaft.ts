@@ -5,8 +5,8 @@ import { NOTE_NAMES } from '../gfx/decals'
 import { Kit } from '../gfx/kit'
 import type { Materials } from '../gfx/materials'
 import { Sign, text } from '../gfx/signs'
-import { type Course, beatLeft, CRUMBLE, crumbled, drafts, DUCT, isCheckpoint, type Pad, padAt, pitOf, solids, type Touched } from '../plan/course'
-import { ABYSS, type Box, type Draft, flight, GRAVITY, type Solid } from '../plan/motion'
+import { abyss, type Course, beatLeft, CRUMBLE, crumbled, drafts, DUCT, isCheckpoint, type Pad, padAt, pitOf, solids, type Touched } from '../plan/course'
+import { type Body, type Box, type Draft, flight, GRAVITY, type Solid } from '../plan/motion'
 import { type Section, shaftFrame } from '../plan/path'
 import { rng } from '../plan/random'
 import { CORRIDOR_H, CORRIDOR_W, type Frame, place, unplace } from '../plan/ship'
@@ -108,8 +108,8 @@ export class Shaft {
 
   static keyOf(c: Section) { return [c.shaft!.course.ns, c.x, c.z, c.th, c.shaft!.at].join() }
   get gravity() { return this.course.gravity ?? GRAVITY }
-  /** What a fall is, for somebody who came as far as platform `pad`: well below everything near it. */
-  abyss(pad: number) { return Math.max(ABYSS, Math.min(...this.course.pads.slice(Math.max(0, pad - 2), pad + 4).map(p => p.y - (p.swing?.y ?? 0))) - 7) }
+  /** The height below which `b` has fallen, after coming as far as platform `pad`. */
+  abyss(pad: number, b: Body) { const { u, v } = this.local(b.pos.x, b.pos.z); return abyss(this.course, pad, u, v, b.feet, b.vy) }
   /** Somebody stands on a platform. Returns true when that makes it fall. */
   step(pad: number, t: number): boolean {
     if (this.course.pads[pad].kind !== 'crumble' || t - (this.touched.get(pad) ?? -99) < CRUMBLE.back) return false

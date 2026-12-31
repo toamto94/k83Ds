@@ -87,6 +87,16 @@ export const drafts = (pads: Pad[], f: Frame): Draft[] => pads.flatMap((p, pad) 
 /** The open pit below a course. */
 export const pitOf = (c: { w: number; len: number }, f: Frame): Box => ({ ...place(f, 0, c.len / 2), ry: f.ry, hx: c.w / 2, hz: c.len / 2, y0: 0, y1: 0 })
 
+/**
+ * The height below which somebody has fallen who came as far as platform `pad`: well below everything near it.
+ * But whoever can still reach the exit from `u`, `v` has not fallen. In a tower that works from far below the top.
+ */
+export function abyss(c: Course, pad: number, u: number, v: number, feet: number, vy: number): number {
+  const exit = c.pads[c.pads.length - 1], G = c.gravity ?? GRAVITY, time = feet > exit.y ? (vy + Math.sqrt(vy * vy + 2 * G * (feet - exit.y))) / G : 0
+  if (Math.hypot(Math.max(0, Math.abs(u - exit.u) - exit.hu), Math.max(0, exit.v - exit.hv - v)) <= RUN * time + 0.3) return ABYSS
+  return Math.max(ABYSS, Math.min(...c.pads.slice(Math.max(0, pad - 2), pad + 4).map(p => p.y - (p.swing?.y ?? 0))) - 7)
+}
+
 // ---------------------------------------------------------------- the simulated player
 
 const IDLE: Input = { f: 0, s: 0, yaw: 0, run: false, jump: false, press: false, creep: false }

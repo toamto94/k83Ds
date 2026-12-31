@@ -46,7 +46,7 @@ export class Run {
   best(ns: string): string | null { const t = this.times[this.id(ns)]; return t ? clock(t) : null }
 
   /** Where a fall on this course ends. */
-  abyss(here: Shaft) { return here.abyss(here === this.shaft ? this.last : 0) }
+  abyss(here: Shaft) { return here.abyss(here === this.shaft ? this.last : 0, this.player.body) }
   /** `beat` is the time that platforms go by. */
   update(dt: number, here: Shaft | null, w: World, beat: number) {
     this.beat = beat
@@ -65,6 +65,11 @@ export class Run {
         if (pad === last && this.state === 'running') this.finish()
         else if (pad > this.reached && here.checkpoint(pad)) { this.reached = pad; this.anchor(); here.light(pad); this.sound.checkpoint(); this.ui.shout('Checkpoint') }
       }
+    }
+    // A long leap can end on the deck behind the last ledge. That is an arrival too.
+    if (this.shaft && this.state === 'running' && body.grounded && body.feet === 0) {
+      const { len } = this.shaft.course, { u, v } = this.shaft.local(this.player.pos.x, this.player.pos.z)
+      if (Math.abs(u) < 4 && v >= len && v < len + 8) this.finish()
     }
     const best = this.shaft && this.best(this.shaft.course.ns)
     this.ui.setRun(this.shaft && here === this.shaft && this.state !== 'done' ? { time: clock(this.time), note: best ? `Best ${best}` : `To ${this.shaft.course.ns}` } : null)

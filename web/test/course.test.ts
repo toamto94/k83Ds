@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BEAT, beatLeft, complete, CRUMBLE, drafts, makeCourse, type Pad, type PadKind, padAt, pitOf, SHAFT_W, solids, THEMES, type Touched } from '../src/plan/course'
+import { abyss, BEAT, beatLeft, complete, CRUMBLE, drafts, makeCourse, type Pad, type PadKind, padAt, pitOf, SHAFT_W, solids, THEMES, type Touched } from '../src/plan/course'
 import { Body, type Input, type World } from '../src/plan/motion'
 
 const names = ['kube-system', 'default', 'shop', 'a', 'kube-public', 'kube-node-lease', 'local-path-storage', 'k83ds', 'cert-manager', 'x'.repeat(63), ...Array.from({ length: 30 }, (_, i) => `team-${i}`)]
@@ -45,6 +45,30 @@ describe.each([...THEMES.slice(3).map(t => [t, 'first', false] as const), ...THE
       if (ns === 'a') expect(makeCourse(ns, theme, later)).toEqual(c)
     }
   }, 60_000)
+})
+
+describe('a tower', () => {
+  it.each(['hostel', 'traefik', 'cert-manager'])('to %s lets you leap to the exit from every round, and still ends a hopeless fall early', ns => {
+    const c = makeCourse(ns, 'foundry'), end = c.pads.length - 1, exit = c.pads[end], dt = 1 / 60
+    let arrived = 0, early = 0
+    c.pads.forEach((p, i) => {
+      if (i === 0 || i === end || p.kind !== 'solid' && p.kind !== 'rest') return
+      const b = new Body({ x: p.u, z: p.v }), w: World = { walls: solids(c.pads, flat, 0), posts: [], gaps: [pitOf(c, flat)], roof: 999 }
+      b.stand(p.y)
+      b.on = w.walls.find(s => s.pad === i)!
+      for (let t = 0; t < 6; t += dt) {
+        b.step(dt, input({ f: 1, run: true, yaw: Math.atan2(b.pos.x - exit.u, b.pos.z - exit.v), jump: t === 0, press: t === 0 }), w)
+        if (b.on?.pad === end && b.grounded) { arrived++; return }
+        if (b.feet < abyss(c, i, b.pos.x, b.pos.z, b.feet, b.vy)) { if (b.feet > 0) early++; return }
+        if (b.grounded && b.on?.pad !== i) return
+      }
+    })
+    expect(arrived).toBeGreaterThan(3)
+    expect(early + arrived).toBeGreaterThan(4)
+    // Straight down from the first round on the far side there is nothing left to reach.
+    const high = c.pads.findIndex(p => p.y > 15)
+    expect(abyss(c, high, 0, 3, c.pads[high].y - 8, -14)).toBeGreaterThan(0)
+  })
 })
 
 describe('mechanics', () => {
