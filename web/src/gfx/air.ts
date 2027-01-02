@@ -65,10 +65,11 @@ export class AirEffect extends Effect {
   }
   set(h: Haze) { this.want = h }
   /** After a jump, the air of the last place is gone at once. */
-  reset() { this.uniforms.get('sea')!.value.z = 0 }
-  lights(list: { light: THREE.PointLight | THREE.SpotLight }[]) {
+  reset() { this.uniforms.get('sea')!.value.z = 0; this.fresh = true }
+  private fresh = true
+  lights(list: { light: THREE.PointLight | THREE.SpotLight; lamp: { pos: THREE.Vector3 } | null }[]) {
     const at = this.uniforms.get('lamp')!.value as THREE.Vector4[], shine = this.uniforms.get('shine')!.value as THREE.Vector3[]
-    list.forEach(({ light: l }, i) => { at[i].set(l.position.x, l.position.y, l.position.z, l.intensity > 0.01 ? l.distance : 0); shine[i].set(l.color.r, l.color.g, l.color.b).multiplyScalar(l.intensity * (l instanceof THREE.SpotLight ? 0.3 : 1)) })
+    list.forEach(({ light: l, lamp }, i) => { const p = lamp?.pos ?? l.position; at[i].set(p.x, p.y, p.z, l.intensity > 0.01 ? l.distance : 0); shine[i].set(l.color.r, l.color.g, l.color.b).multiplyScalar(l.intensity * (l instanceof THREE.SpotLight ? 0.3 : 1)) })
   }
   sun(l: THREE.DirectionalLight, way: THREE.Vector3, air?: THREE.Matrix4) {
     const u = this.uniforms, map = l.shadow.map?.depthTexture ?? null, on = map && air && l.intensity > 0.01
@@ -79,7 +80,8 @@ export class AirEffect extends Effect {
     ;(u.get('sunColor')!.value as THREE.Vector3).set(l.color.r, l.color.g, l.color.b).multiplyScalar(on ? l.intensity * 0.0022 : 0)
   }
   override update(_r: THREE.WebGLRenderer, _b: THREE.WebGLRenderTarget, dt = 0.016) {
-    const u = this.uniforms, v = (n: string) => u.get(n)!.value as THREE.Vector3, e = this.view.matrixWorld.elements, tan = Math.tan((this.view.fov * Math.PI) / 360), k = 1 - Math.exp(-dt * 2), s = this.want.sea, sea = u.get('sea')!.value as THREE.Vector4
+    const u = this.uniforms, v = (n: string) => u.get(n)!.value as THREE.Vector3, e = this.view.matrixWorld.elements, tan = Math.tan((this.view.fov * Math.PI) / 360), k = this.fresh ? 1 : 1 - Math.exp(-dt * 2), s = this.want.sea, sea = u.get('sea')!.value as THREE.Vector4
+    this.fresh = false
     v('eye').setFromMatrixPosition(this.view.matrixWorld)
     v('ahead').set(-e[8], -e[9], -e[10])
     v('right').set(e[0], e[1], e[2]).multiplyScalar(tan * this.view.aspect)

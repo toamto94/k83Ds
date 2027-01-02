@@ -29,16 +29,16 @@ interface Place {
 const through = (W: number): Way => [-W * 1.6, -W * 0.8, W * 0.3]
 /** Halls without side walls stand open to space. `fog` is how soon things fade with distance. */
 export const PLACE: Record<Theme, Place> = {
-  hangar: { title: 'Cargo hall', open: false, fog: 0.008, deep: 40, sun: { way: through, color: 0xffdfb4, power: 11 }, glow: 0.00198, sea: { top: -14, soft: 5, thick: 0.05, light: 0.16 } },
-  garden: { title: 'Overgrown hall', open: false, fog: 0.008, deep: 40, sun: { way: through, color: 0xffeec0, power: 13 }, glow: 0.00231, sea: { top: -13, soft: 5, thick: 0.06, light: 0.13 } },
-  neon: { title: 'Neon city', open: true, fog: 0.007, deep: 46, sun: { way: () => [0.5, -0.8, 0.35], color: 0x7f8cff, power: 0.9 }, glow: 0.00231, sea: { top: -16, soft: 6, thick: 0.05, light: 0.12 } },
-  void: { title: 'Open space', open: true, fog: 0.0035, deep: 60, sun: { way: () => [-0.75, -0.6, 0.35], color: 0xfff4e6, power: 5.5 }, glow: 0.0001 },
-  relic: { title: 'Sunken temple', open: false, fog: 0.009, deep: 46, sun: { way: through, color: 0xffd8a0, power: 14 }, glow: 0.00231, sea: { top: -15, soft: 5, thick: 0.06, light: 0.13 } },
-  foundry: { title: 'Great furnace', open: false, fog: 0.008, deep: 34, glow: 0.00198, sea: { top: -20, soft: 5, thick: 0.03, light: 0.35, color: 0xff5a1a } },
-  orrery: { title: 'Orrery', open: true, fog: 0.003, deep: 60, glow: 0.00025 },
-  cryo: { title: 'Ice chasm', open: false, fog: 0.01, deep: 46, sun: { way: through, color: 0xe6f2ff, power: 11 }, glow: 0.00231, sea: { top: -15, soft: 6, thick: 0.06, light: 0.2 } },
-  storm: { title: 'Charge field', open: true, fog: 0.005, deep: 50, sun: { way: () => [0.6, -0.55, 0.5], color: 0xbfd4ff, power: 2.6 }, glow: 0.00132, sea: { top: -15, soft: 2.6, thick: 0.22, light: 0.42, color: 0x2a9aa8 } },
-  freight: { title: 'Freight yard', open: false, fog: 0.008, deep: 40, sun: { way: through, color: 0xffe2b8, power: 11 }, glow: 0.00198, sea: { top: -14, soft: 5, thick: 0.05, light: 0.14 } },
+  hangar: { title: 'Cargo hall', open: false, fog: 0.008, deep: 40, sun: { way: through, color: 0xffdfb4, power: 11 }, glow: 0.00077, sea: { top: -14, soft: 5, thick: 0.05, light: 0.16 } },
+  garden: { title: 'Overgrown hall', open: false, fog: 0.008, deep: 40, sun: { way: through, color: 0xffeec0, power: 13 }, glow: 0.0009, sea: { top: -13, soft: 5, thick: 0.06, light: 0.13 } },
+  neon: { title: 'Neon city', open: true, fog: 0.007, deep: 46, sun: { way: () => [0.5, -0.8, 0.35], color: 0x7f8cff, power: 0.9 }, glow: 0.0009, sea: { top: -16, soft: 6, thick: 0.05, light: 0.12 } },
+  void: { title: 'Open space', open: true, fog: 0.0035, deep: 60, sun: { way: () => [-0.75, -0.6, 0.35], color: 0xfff4e6, power: 5.5 }, glow: 3.9e-05 },
+  relic: { title: 'Sunken temple', open: false, fog: 0.009, deep: 46, sun: { way: through, color: 0xffd8a0, power: 14 }, glow: 0.0009, sea: { top: -15, soft: 5, thick: 0.06, light: 0.13 } },
+  foundry: { title: 'Great furnace', open: false, fog: 0.008, deep: 34, glow: 0.00077, sea: { top: -20, soft: 5, thick: 0.03, light: 0.35, color: 0xff5a1a } },
+  orrery: { title: 'Orrery', open: true, fog: 0.003, deep: 60, glow: 9.7e-05 },
+  cryo: { title: 'Ice chasm', open: false, fog: 0.01, deep: 46, sun: { way: through, color: 0xe6f2ff, power: 11 }, glow: 0.0009, sea: { top: -15, soft: 6, thick: 0.06, light: 0.2 } },
+  storm: { title: 'Charge field', open: true, fog: 0.005, deep: 50, sun: { way: () => [0.6, -0.55, 0.5], color: 0xbfd4ff, power: 2.6 }, glow: 0.00051, sea: { top: -15, soft: 2.6, thick: 0.22, light: 0.42, color: 0x2a9aa8 } },
+  freight: { title: 'Freight yard', open: false, fog: 0.008, deep: 40, sun: { way: through, color: 0xffe2b8, power: 11 }, glow: 0.00077, sea: { top: -14, soft: 5, thick: 0.05, light: 0.14 } },
 }
 const MOUTH = CORRIDOR_W / 2
 const steps = (from: number, to: number, size: number) => { const n = Math.max(1, Math.round((to - from) / size)); return Array.from({ length: n + 1 }, (_, i) => from + ((to - from) * i) / n) }

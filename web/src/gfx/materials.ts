@@ -101,7 +101,7 @@ float pick(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); 
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.333))) * vec3(1.25, 1.12, 0.86) + 0.02, lies);
           #elif defined(ICE)
           float lies = smoothstep(0.45, 0.85, up + (texelRoughness.b - 0.5) * 0.6);
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.92, 0.97), lies);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.5, 0.58, 0.66), lies);
           roughnessFactor = mix(roughnessFactor, 0.8, lies);
           #elif defined(RIVETS)
           float lies = smoothstep(0.7, 1.0, up) * smoothstep(0.35, 0.7, dirt) * 0.3;
@@ -204,6 +204,8 @@ export class Materials {
           gl_FragColor=vec4(c*vC*1.25,1.);
         }`,
     })
+    // Strong lamps are toned down more than faint lines, so that none of them glares.
+    this.glow.onBeforeCompile = s => { s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', 'outgoingLight /= 1.0 + 0.2 * max(outgoingLight.r, max(outgoingLight.g, outgoingLight.b));\n#include <opaque_fragment>') }
     this.decal = new THREE.MeshStandardMaterial({ map: decalTexture(aniso), vertexColors: true, metalness: 0.1, roughness: 0.6, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
     this.glass = new THREE.MeshStandardMaterial({ color: 0x9fc4cc, metalness: 0, roughness: 0.05, transparent: true, opacity: 0.05, fog: false, depthWrite: false, envMapIntensity: 1.6 })
     this.floor = std(t.deck, 0.45, 1, 0.8)
