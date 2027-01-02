@@ -68,7 +68,7 @@ export class Shaft {
     this.title = c.vast ? title : { hangar: 'Broken shaft', garden: 'Overgrown shaft', neon: 'Pulsing shaft' }[c.theme as string] ?? title
     this.fog = c.vast ? fog : 0.011
     const { sun, sea, glow } = PLACE[c.theme]
-    this.haze = !c.vast ? { glow: 0.004 } : { glow, sea: sea && { color: new THREE.Color(sea.color ?? this.below).multiplyScalar(sea.light), top: sea.top, soft: sea.soft, thick: sea.thick } }
+    this.haze = !c.vast ? { glow: 0.0013 } : { glow, sea: sea && { color: new THREE.Color(sea.color ?? this.below).multiplyScalar(sea.light), top: sea.top, soft: sea.soft, thick: sea.thick } }
     this.key = Shaft.keyOf(section)
     this.height = Math.max(13, c.top + (c.vast ? 13 : 5))
     this.pit = pitOf(c, f)
@@ -192,7 +192,7 @@ export class Shaft {
       const v = ((i + 0.5) * L) / over
       k.box('metal', 0, H - 0.75, v, 3.2, 0.3, 1.3, { color: 0x3a4249, bevel: 0.05 })
       for (const s of [-1, 1]) k.box('glow', s * 0.75, H - 0.92, v, 1.3, 0.03, 1, { color: st.light, k: 9 })
-      this.lamp(0, H - 1.1, v, st.light, 330 * glow, H + 14, true)
+      this.lamp(0, H - 1.1, v, st.light, 250 * glow, H + 14, true)
     }
     for (let i = 1; i < n; i += 2) for (const s of [-1, 1]) {
       const v = i * (L / n), y = 1.2 + r() * 4.5, color = r() < 0.5 ? st.light : (st.second ?? st.light)

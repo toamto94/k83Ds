@@ -72,11 +72,11 @@ export class Pipeline {
       ao.setQualityMode(l.ao)
       this.composer.addPass(ao)
     }
-    const bloom = new BloomEffect({ mipmapBlur: true, luminanceThreshold: 1, luminanceSmoothing: 0.3, intensity: 0.75, radius: 0.72 })
+    const bloom = new BloomEffect({ mipmapBlur: true, luminanceThreshold: 1, luminanceSmoothing: 0.3, intensity: 0.5, radius: 0.76 })
     this.grade = new GradeEffect(this.mood)
     this.air = new AirEffect(this.camera, l.rays)
     mats.beams.value = l.rays ? 0 : 1
-    const effects = [this.air, bloom, new ToneMappingEffect({ mode: ToneMappingMode.AGX }), this.grade, new VignetteEffect({ darkness: 0.42, offset: 0.28 })]
+    const effects = [this.air, bloom, new ToneMappingEffect({ mode: ToneMappingMode.AGX }), this.grade, new VignetteEffect({ darkness: 0.56, offset: 0.26 })]
     this.composer.addPass(new EffectPass(this.camera, ...effects))
     if (l.smaa) this.composer.addPass(new EffectPass(this.camera, new SMAAEffect()))
     if (l.mirror) {

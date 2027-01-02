@@ -191,7 +191,7 @@ export class EngineBank {
         m.compose(p.set(e.x, (Math.sin(e.angle * 1.3 + r * Math.PI) * 0.07 + r * 0.045) * grow, e.z), q, s.setScalar(e.full ? grow : 0))
         this.rods.setMatrixAt(i * 2 + r, m)
       }
-      this.core.setColorAt(i, this.c.copy(e.color).multiplyScalar(e.glow * flick))
+      this.core.setColorAt(i, this.c.copy(e.color).multiplyScalar(e.glow * flick * 0.72))
       this.band.setColorAt(i, this.c.copy(e.node).multiplyScalar(e.look === 'done' ? 0.4 : 2.6))
     })
     this.rods.instanceMatrix.needsUpdate = this.rings.instanceMatrix.needsUpdate = true

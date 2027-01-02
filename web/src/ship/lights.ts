@@ -19,13 +19,13 @@ export class Lights {
   readonly way = new THREE.Vector3(0, -1, 0)
   private sunny: Sun | null = null
   constructor(private scene: THREE.Scene) {
-    scene.add(new THREE.HemisphereLight(0xbfd6e6, 0x2a2622, 0.2))
+    scene.add(new THREE.HemisphereLight(0xbfd6e6, 0x2a2622, 0.13))
     for (let i = 0; i < POINTS; i++) {
       const light = new THREE.PointLight(0xffffff, 0, 10, 2)
       scene.add(light)
       this.slots.push({ light, lamp: null, level: 0 })
     }
-    const spot = new THREE.SpotLight(0xffffff, 0, 16, 1.15, 0.9, 2)
+    const spot = new THREE.SpotLight(0xffffff, 0, 16, 1, 1, 2)
     spot.shadow.bias = -0.0004
     spot.shadow.normalBias = 0.03
     spot.shadow.camera.near = 0.3
@@ -68,7 +68,8 @@ export class Lights {
     const s = this.sunny
     l.shadow.autoUpdate = !!s
     if (!s) return
-    l.intensity = Math.min(s.power, l.intensity + dt * 3 * s.power)
+    const power = s.power * SUN
+    l.intensity = Math.min(power, l.intensity + dt * 3 * power)
     l.color.copy(s.color)
     this.way.copy(s.way).normalize()
     const c = l.shadow.camera, texel = (2 * s.reach) / l.shadow.mapSize.x
@@ -108,13 +109,17 @@ export class Lights {
     if (!a) { l.intensity = 0; return }
     if (s === this.key && l.position.distanceToSquared(a.pos) > 1e-8) this.stale = 9
     l.position.copy(a.pos)
+    // Too close to the ceiling, a lamp would burn a white spot into it.
+    if (s !== this.key && a.key) l.position.y -= 0.9
     l.color.copy(a.color)
     l.distance = a.reach
     const spot = l instanceof THREE.SpotLight
     if (spot) { l.target.position.set(a.pos.x, a.pos.y - 5, a.pos.z); l.target.updateMatrixWorld() }
-    l.intensity = a.power * (spot ? 2.1 : a.key ? 0.8 : 1) * s.level * (a.flicker?.() ?? 1)
+    l.intensity = a.power * (spot ? 1.35 : a.key ? 0.42 : 0.62) * s.level * (a.flicker?.() ?? 1)
   }
   /** Forget all lamps, for example after a jump to another room. */
   reset() { for (const s of [...this.slots, this.key]) { s.lamp = null; s.level = 0 } this.sun.intensity = 0; this.sunny = null; this.stale = 9; this.scene.updateMatrixWorld() }
 }
+/** The sun is a low one: bright enough for shadows, never glaring. */
+const SUN = 0.5
 const look = new THREE.Matrix4(), turn = new THREE.Quaternion(), at = new THREE.Vector3(), zero = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0)

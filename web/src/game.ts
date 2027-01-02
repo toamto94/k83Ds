@@ -24,7 +24,7 @@ import { UI, type MapRoom, type Settings } from './ui'
 
 const GAP_X = CORRIDOR_W / 2 + WALL / 2
 const FOG = 0.011
-const HAZE = { glow: 0.0035 }
+const HAZE = { glow: 0.0013 }
 const DOWNGRADE: Record<Quality, Quality> = { ultra: 'high', high: 'medium', medium: 'low', low: 'low' }
 
 export class Game {
@@ -72,6 +72,7 @@ export class Game {
     this.pipeline = new Pipeline(canvas, this.scene, this.camera)
     const r = this.pipeline.renderer
     this.mats = new Materials(Math.min(8, r.capabilities.getMaxAnisotropy()))
+    this.scene.environmentIntensity = 0.78
     this.probe = new Probe(r, this.scene, ...makeEnvironment(r))
     this.scene.background = makeSky(r)
     this.scene.fog = this.fog
